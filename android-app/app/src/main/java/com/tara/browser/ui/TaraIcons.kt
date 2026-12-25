@@ -161,6 +161,35 @@ object TaraIcons {
         }.build()
     }
 
+    val Globe: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "TaraGlobe",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.7f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(3.2f, 12f)
+                arcTo(8.8f, 8.8f, 0f, true, true, 20.8f, 12f)
+                arcTo(8.8f, 8.8f, 0f, true, true, 3.2f, 12f)
+                close()
+                moveTo(12f, 3.2f)
+                arcTo(4.2f, 8.8f, 0f, true, true, 12f, 20.8f)
+                arcTo(4.2f, 8.8f, 0f, true, true, 12f, 3.2f)
+                close()
+                moveTo(3.6f, 12f)
+                horizontalLineTo(20.4f)
+            }
+        }.build()
+    }
+
     val Download: ImageVector by lazy {
         ImageVector.Builder(
             name = "TaraDownload",

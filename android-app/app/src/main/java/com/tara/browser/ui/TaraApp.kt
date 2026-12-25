@@ -77,10 +77,12 @@ fun TaraApp(viewModel: TaraViewModel) {
     val lifecycleOwner = LocalLifecycleOwner.current
     var canInstallApps by remember { mutableStateOf(InstallAppsPermission.isAllowed(context)) }
     var showInstallAppsPrompt by remember { mutableStateOf(false) }
+    var isDefaultBrowser by remember { mutableStateOf(DefaultBrowser.isDefault(context)) }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 canInstallApps = InstallAppsPermission.isAllowed(context)
+                isDefaultBrowser = DefaultBrowser.isDefault(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -92,6 +94,9 @@ fun TaraApp(viewModel: TaraViewModel) {
     }
     val onOpenInstallAppsSettings = remember {
         { InstallAppsPermission.openSettings(context) }
+    }
+    val onSetDefaultBrowser = remember {
+        { DefaultBrowser.request(context) }
     }
     val onThemeModeChange = remember {
         { mode: ThemeMode ->
@@ -173,6 +178,14 @@ fun TaraApp(viewModel: TaraViewModel) {
         }
 
         val onOpenUrlFromOverview = remember { { url: String -> openInBrowser(url, Screen.Overview) } }
+        val externalUrl by viewModel.externalUrl.collectAsState()
+        LaunchedEffect(externalUrl) {
+            val target = externalUrl
+            if (target != null) {
+                viewModel.consumeExternalUrl()
+                openInBrowser(target, Screen.Overview)
+            }
+        }
         val onOpenUrlFromSpaces = remember { { url: String -> openInBrowser(url, Screen.Spaces) } }
         val onCloseRegular = remember { { id: String -> viewModel.closeRegularTab(id) } }
         val onNewPageFromOverview = remember {
@@ -312,6 +325,8 @@ fun TaraApp(viewModel: TaraViewModel) {
                         onSearchSettingsChange = onSearchSettingsChange,
                         canInstallApps = canInstallApps,
                         onOpenInstallAppsSettings = onOpenInstallAppsSettings,
+                        isDefaultBrowser = isDefaultBrowser,
+                        onSetDefaultBrowser = onSetDefaultBrowser,
                         onDismiss = onDismissSheet,
                         onSignIn = onSignIn,
                         onSignOut = onSignOut,

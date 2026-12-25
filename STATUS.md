@@ -101,6 +101,14 @@
 - **Rename:** app label / About / prompts / README → **rustara** (lowercase); version bumped to **0.3.0** (versionCode 3); package id and DB path unchanged.
 - **GitHub release `v0.3.0`:** assets include the arm64 release APK, source `.tar.gz`, and a full bundle `.tar.gz` (source + APK).
 
+## v1.0.0 (in preparation)
+- Version bumped to **1.0.0** (versionCode 4); old `v0.3.0` GitHub release + tag removed. A **draft** GitHub release `v1.0.0` is being prepared with APK + source/full `tar.gz`; it stays unpublished until the user's finished logo is applied and the release is rebuilt.
+- **Default browser support** (included in 1.0.0):
+- **Manifest:** MainActivity now declares an `ACTION_VIEW` intent filter with `DEFAULT` + `BROWSABLE` for `http` and `https`, so Android lists **rustara** as a browser candidate / default browser (RoleManager `ROLE_BROWSER`).
+- **Incoming links:** `MainActivity` forwards VIEW intent URLs (cold start + `onNewIntent`, singleTask) to `TaraViewModel.openExternalUrl` → `TaraApp` opens them in the in-app Gecko browser.
+- **Settings → Permissions → Default browser:** shows "rustara is your default browser" / "Not set — tap to choose rustara" (refreshed on `ON_RESUME`); tapping opens Android's "make rustara your default browser?" role prompt (`DefaultBrowser.request`, falls back to Default apps settings). `TaraIcons.Globe` added.
+- **Verified on-device (1.0.0):** `cmd role add-role-holder android.app.role.BROWSER com.tara.browser` succeeded (role holder changed from `de.kjell.zencompanion` to `com.tara.browser`), and a cold-start external `am start -a android.intent.action.VIEW -d https://example.com/` resolved to `com.tara.browser/.MainActivity` and loaded example.com in-app (top bezel visible behind status bar, bottom bezel with example.com capsule).
+
 ## Next
 - **GeckoView + Firefox extensions (original plan, kept for reference):** `org.mozilla.geckoview:geckoview:162.0.20261218144139` is available on `maven.mozilla.org` (AAR 251 MB; arm64-only native libs → APK ~100–120 MB). Plan: replace the main browser's WebView host with a GeckoView session (`GeckoRuntime`/`GeckoSession`, Navigation/Progress/Content delegates feeding the same bottom-capsule chrome, FxA sign-in WebView kept), route ad-blocking through WebExtensions (uBlock Origin) plus the Rust engine where useful, and add **Settings → Extensions**: list installed extensions (`webExtensionController.list()`), enable/disable/remove, and a Firefox Add-ons (AMO) store list (AMO API v5, Android-compatible extensions) with one-tap install via `webExtensionController.install(...)`; users can still browse addons.mozilla.org in-app.
 - **On-device smoke test:** install `android-app/app/build/outputs/apk/debug/app-debug.apk` on an arm64 Android device/emulator (`adb install`), verify launch, browsing with ad-block, Firefox sign-in redirect interception, and a real sync against a Zen Firefox Account.

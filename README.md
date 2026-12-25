@@ -79,8 +79,10 @@ tara-android/
   (camera, microphone, location, notifications, music/audio and photos/videos
   requested at runtime; websites prompt in-app before Android does), an
   "Install unknown apps" prompt + Settings → Permissions → Install apps row
-  for `REQUEST_INSTALL_PACKAGES`, and a dedicated bottom toolbar bezel that
-  keeps the page content clear of the address bar and dock.
+  for `REQUEST_INSTALL_PACKAGES`, default-browser support (VIEW + BROWSABLE
+  http/https intent filter, incoming links open in-app, Settings → Permissions
+  → Default browser asks Android's browser role), and a dedicated bottom
+  toolbar bezel that keeps the page content clear of the address bar and dock.
 
 See [`STATUS.md`](STATUS.md) for test counts and remaining follow-ups.
 

@@ -134,6 +134,8 @@ fun SettingsSheet(
     onSearchSettingsChange: (SearchSettings) -> Unit,
     canInstallApps: Boolean,
     onOpenInstallAppsSettings: () -> Unit,
+    isDefaultBrowser: Boolean,
+    onSetDefaultBrowser: () -> Unit,
     onDismiss: () -> Unit,
     onSignIn: () -> Unit,
     onSignOut: () -> Unit,
@@ -152,6 +154,8 @@ fun SettingsSheet(
                 searchSettings = searchSettings,
                 canInstallApps = canInstallApps,
                 onOpenInstallAppsSettings = onOpenInstallAppsSettings,
+                isDefaultBrowser = isDefaultBrowser,
+                onSetDefaultBrowser = onSetDefaultBrowser,
                 onOpen = { page = it },
                 onDismiss = onDismiss,
             )
@@ -220,6 +224,8 @@ private fun SettingsRoot(
     searchSettings: SearchSettings,
     canInstallApps: Boolean,
     onOpenInstallAppsSettings: () -> Unit,
+    isDefaultBrowser: Boolean,
+    onSetDefaultBrowser: () -> Unit,
     onOpen: (SettingsPage) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -295,6 +301,23 @@ private fun SettingsRoot(
             SectionLabel("Permissions")
             SettingsGroup {
                 SettingRow(
+                    icon = TaraIcons.Globe,
+                    title = "Default browser",
+                    subtitle = if (isDefaultBrowser) {
+                        "rustara is your default browser"
+                    } else {
+                        "Not set — tap to choose rustara"
+                    },
+                    onClick = onSetDefaultBrowser,
+                )
+                Box(
+                    modifier = Modifier
+                        .padding(start = 57.dp)
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(colors.separator),
+                )
+                SettingRow(
                     icon = TaraIcons.Download,
                     title = "Install apps",
                     subtitle = if (canInstallApps) {
@@ -319,7 +342,7 @@ private fun SettingsRoot(
                 SettingRow(
                     icon = Icons.Outlined.Info,
                     title = "About",
-                    subtitle = "Version 0.3.0 · GeckoView engine",
+                    subtitle = "Version 1.0.0 · GeckoView engine",
                     onClick = { onOpen(SettingsPage.About) },
                 )
             }
@@ -1071,7 +1094,7 @@ private fun AboutContent() {
                     fontWeight = FontWeight.SemiBold,
                     color = colors.ink,
                 )
-                Text(text = "Version 0.3.0 · GeckoView engine", fontSize = 14.sp, color = colors.ink60)
+                Text(text = "Version 1.0.0 · GeckoView engine", fontSize = 14.sp, color = colors.ink60)
             }
         }
         Text(

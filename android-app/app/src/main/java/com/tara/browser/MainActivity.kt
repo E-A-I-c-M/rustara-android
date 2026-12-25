@@ -1,6 +1,7 @@
 package com.tara.browser
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -28,10 +29,19 @@ class MainActivity : ComponentActivity() {
         RuntimePermissions.attach { permissions ->
             permissionLauncher.launch(permissions.toTypedArray())
         }
-        if (savedInstanceState == null) requestStartupPermissions()
+        if (savedInstanceState == null) {
+            requestStartupPermissions()
+            viewModel.openExternalUrl(intent?.dataString)
+        }
         setContent {
             TaraApp(viewModel)
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        viewModel.openExternalUrl(intent.dataString)
     }
 
     /** Asks for the same Android permissions Firefox asks for, up front. */

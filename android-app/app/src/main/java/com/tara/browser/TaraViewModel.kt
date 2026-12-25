@@ -58,6 +58,10 @@ class TaraViewModel(app: Application) : AndroidViewModel(app) {
     private val _loginUrl = MutableStateFlow<String?>(null)
     val loginUrl: StateFlow<String?> = _loginUrl.asStateFlow()
 
+    /** URL handed to rustara from another app (VIEW intent), or `null`. */
+    private val _externalUrl = MutableStateFlow<String?>(null)
+    val externalUrl: StateFlow<String?> = _externalUrl.asStateFlow()
+
     /** Fast path for the WebView request interceptor: no filters, no FFI hop. */
     private val hasAdblockFilters = AtomicBoolean(false)
 
@@ -147,6 +151,18 @@ class TaraViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { reloadFromEngine() }
                 .onFailure { tell(friendly(it)) }
         }
+    }
+
+    /** Called by MainActivity for VIEW intents (rustara set as default browser). */
+    fun openExternalUrl(url: String?) {
+        val target = url?.trim().orEmpty()
+        if (target.startsWith("http://") || target.startsWith("https://")) {
+            _externalUrl.value = target
+        }
+    }
+
+    fun consumeExternalUrl() {
+        _externalUrl.value = null
     }
 
     // ------------------------------------------------------ Mozilla sign-in
