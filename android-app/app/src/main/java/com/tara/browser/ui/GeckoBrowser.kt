@@ -3,6 +3,9 @@ package com.tara.browser.ui
 import android.Manifest
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import com.tara.browser.TaraViewModel
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
@@ -89,6 +92,9 @@ class GeckoBrowser(
     private val chrome: BrowserChromeState,
     private val viewModel: TaraViewModel,
 ) {
+    private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var previewRunnable: Runnable? = null
     private val runtime = GeckoRuntimeHolder.runtime(context)
     val session = GeckoSession()
     private var currentUrl: String = ""
@@ -149,6 +155,7 @@ class GeckoBrowser(
                     chrome.url = url
                     chrome.title = currentTitle
                     viewModel.recordPage(url, currentTitle.ifBlank { null })
+                    if (success) schedulePreviewCapture(url)
                 }
             }
         }
@@ -157,6 +164,14 @@ class GeckoBrowser(
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 currentTitle = title.orEmpty()
                 chrome.title = currentTitle
+            }
+
+            override fun onFirstContentfulPaint(session: GeckoSession) {
+                // First paint is the earliest point a screenshot has real pixels.
+                val url = currentUrl
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    schedulePreviewCapture(url, delayMs = 550)
+                }
             }
         }
 
@@ -305,6 +320,39 @@ class GeckoBrowser(
         session.stop()
     }
 
+    /** Grabs a small page screenshot shortly after load for the tab deck. */
+    private fun schedulePreviewCapture(url: String, delayMs: Long = 700) {
+        previewRunnable?.let { mainHandler.removeCallbacks(it) }
+        val runnable = Runnable {
+            val geckoView = view
+            if (geckoView == null) {
+                Log.d("rustara_preview", "no view for $url")
+                return@Runnable
+            }
+            if (geckoView.width <= 0 || geckoView.height <= 0) {
+                Log.d("rustara_preview", "view not laid out for $url")
+                return@Runnable
+            }
+            runCatching {
+                geckoView.capturePixels().accept(
+                    { bitmap ->
+                        Log.d("rustara_preview", "captured ${bitmap?.width}x${bitmap?.height} for $url")
+                        if (bitmap != null) {
+                            Thread {
+                                val saved = TabPreviewStore.save(appContext, url, bitmap)
+                                Log.d("rustara_preview", "saved=$saved $url -> ${TabPreviewStore.previewFile(appContext, url)}")
+                                bitmap.recycle()
+                            }.start()
+                        }
+                    },
+                    { error -> Log.d("rustara_preview", "capture failed: $error for $url") },
+                )
+            }.onFailure { Log.d("rustara_preview", "capture threw: $it for $url") }
+        }
+        previewRunnable = runnable
+        mainHandler.postDelayed(runnable, delayMs)
+    }
+
     fun canGoBack(): Boolean = backAvailable
     fun canGoForward(): Boolean = forwardAvailable
     fun url(): String = currentUrl
@@ -319,6 +367,8 @@ class GeckoBrowser(
     }
 
     fun close() {
+        previewRunnable?.let { mainHandler.removeCallbacks(it) }
+        previewRunnable = null
         view?.releaseSession()
         view = null
         session.close()
