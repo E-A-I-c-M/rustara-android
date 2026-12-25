@@ -240,8 +240,11 @@ private fun guessResourceType(request: WebResourceRequest): String {
     }
 }
 
-/** Turns address-bar text into a URL (or a DuckDuckGo search query). */
-fun normalizeUrlInput(raw: String): String? {
+/** Turns address-bar text into a URL (or a search with [searchTemplate]). */
+fun normalizeUrlInput(
+    raw: String,
+    searchTemplate: String = SearchEngines.default.template,
+): String? {
     val text = raw.trim()
     if (text.isEmpty()) return null
     if (text.startsWith("http://") || text.startsWith("https://") || text.startsWith("about:")) {
@@ -250,7 +253,7 @@ fun normalizeUrlInput(raw: String): String? {
     if (!text.contains(' ') && (text.contains('.') || text.startsWith("localhost"))) {
         return "https://$text"
     }
-    return "https://duckduckgo.com/?q=" + Uri.encode(text)
+    return SearchEngines.searchUrl(searchTemplate, text)
 }
 
 /** Short host label shown in the browser address capsule. */

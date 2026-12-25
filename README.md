@@ -1,8 +1,10 @@
 # Rustara Browser for Android
 
-The Rust edition of Tara Browser — a fast, lightweight Android browser where
-**90% of the logic lives in Rust** (`tara-core/`) and **10% lives in Kotlin /
-Jetpack Compose** (`android-app/`), with two-way sync to **Zen Browser Spaces,
+The Rust edition of Tara Browser — an Android browser with a **Rust core**
+(`tara-core/`, synced logic, storage, FxA + Firefox Sync) and a thin Kotlin /
+Jetpack Compose shell (`android-app/`). Pages are rendered by **Mozilla
+GeckoView**, so **Firefox extensions from addons.mozilla.org** can be installed
+from Settings → Extensions. Two-way sync covers **Zen Browser Spaces,
 Essentials, Pinned Tabs and open tabs** through Mozilla Firefox Sync, plus a
 read-only mirror of your Zen bookmarks.
 
@@ -63,6 +65,16 @@ tara-android/
   bookmark toggle in the browser address capsule, the left-edge black tab
   opening the on-device tabs, and a System / Light / Dark / **AMOLED black**
   appearance setting (Settings → Appearance → Theme).
+- **GeckoView engine + Firefox extensions (v0.2.0):** the browser page host is
+  now `GeckoSession`/`GeckoView` (GeckoView 146, arm64-v8a). Settings →
+  Extensions lists installed add-ons with enable/disable/remove toggles,
+  shows the most popular Android-compatible extensions from
+  addons.mozilla.org (AMO API v5) with one-tap install, and accepts a slug or
+  `.xpi` URL. Also: bookmark favicons prefetched automatically, "+ New tab in
+  <space>" row that syncs the first loaded page into that Space, search engine
+  picker (Settings → Search: DuckDuckGo, Google, Brave, Bing, Ecosia,
+  Startpage, Custom template), and a dedicated bottom toolbar bezel that keeps
+  the page content clear of the address bar and dock.
 
 See [`STATUS.md`](STATUS.md) for test counts and remaining follow-ups.
 
@@ -89,6 +101,11 @@ cargo check --manifest-path tara-core/Cargo.toml --target aarch64-linux-android
 export PATH="$HOME/.cargo/bin:$PATH"
 ./build-rust.sh
 ```
+
+Requirements for the app build: AGP 8.9.1, `compileSdk` 36, Android SDK
+platform 36 + build-tools 36, and the Mozilla Maven repository
+(`https://maven.mozilla.org/maven2/`) for GeckoView 146. The release APK is
+~200 MB (GeckoView arm64 native libraries dominate).
 
 `build-rust.sh` writes the native library to
 `android-app/app/src/main/jniLibs/arm64-v8a/` and the generated UniFFI

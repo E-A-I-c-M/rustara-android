@@ -1,6 +1,6 @@
 package com.tara.browser.ui
 
-import android.view.ViewGroup
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -64,9 +64,10 @@ import com.tara.browser.TaraViewModel
 fun BrowserScreen(
     viewModel: TaraViewModel,
     chrome: BrowserChromeState,
-    controller: BrowserController,
+    controller: GeckoBrowserController,
     isBookmarked: Boolean,
     onToggleBookmark: () -> Unit,
+    searchTemplate: String,
     onOpenOverview: () -> Unit,
     onNewPage: () -> Unit,
     onSave: () -> Unit,
@@ -83,7 +84,7 @@ fun BrowserScreen(
     }
 
     val submit: () -> Unit = {
-        val target = normalizeUrlInput(chrome.editText)
+        val target = normalizeUrlInput(chrome.editText, searchTemplate)
         if (target != null) {
             chrome.url = target
             chrome.title = ""
@@ -93,27 +94,32 @@ fun BrowserScreen(
         focusManager.clearFocus()
     }
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(colors.background),
     ) {
+        // Page area: the page ends above the bottom bezel, so the address bar
+        // and dock never cover page content.
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
-                val view = createBrowserWebView(ctx, viewModel, chrome)
-                controller.attach(view)
+                val host = GeckoBrowser(ctx, chrome, viewModel)
+                controller.attach(host)
                 controller.consumePendingUrl()?.let { pending ->
-                    view.loadUrl(pending)
+                    host.load(pending)
                 }
-                view
+                host.createView(ctx)
             },
-            onRelease = { view ->
-                // Leaving the browser releases the WebView; the next open
-                // queues its URL so the fresh WebView loads it in-app.
-                view.stopLoading()
-                (view.parent as? ViewGroup)?.removeView(view)
-                controller.detach(view)
+            onRelease = { _ ->
+                // Leaving the browser closes the Gecko session; the next open
+                // queues its URL so the fresh session loads it in-app.
+                controller.release()
             },
         )
 
@@ -149,16 +155,25 @@ fun BrowserScreen(
             }
         }
 
-        // Bottom chrome.
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 12.dp)
-                .padding(bottom = 8.dp),
+        }
+
+        // Bottom chrome in its own bezel: a solid footer with rounded top
+        // corners, so the address capsule and dock never sit on page content.
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+            color = colors.sheet,
+            border = BorderStroke(1.dp, colors.separator),
+            shadowElevation = 8.dp,
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 12.dp)
+                    .padding(top = 8.dp, bottom = 8.dp),
+            ) {
             if (chrome.editing) {
                 // Composer: capsule field on the keyboard.
                 Surface(
@@ -360,6 +375,7 @@ fun BrowserScreen(
                         iconSize = 20.dp,
                     )
                 }
+            }
             }
         }
     }

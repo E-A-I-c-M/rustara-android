@@ -161,6 +161,43 @@ object TaraIcons {
         }.build()
     }
 
+    val Puzzle: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "TaraPuzzle",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.7f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                // Puzzle piece: top knob, right knob, bottom-right notch.
+                moveTo(9.6f, 7.6f)
+                verticalLineTo(6.2f)
+                arcTo(2.4f, 2.4f, 0f, true, true, 14.4f, 6.2f)
+                verticalLineTo(7.6f)
+                horizontalLineTo(17.6f)
+                quadTo(18.8f, 7.6f, 18.8f, 8.8f)
+                verticalLineTo(11.4f)
+                horizontalLineTo(20f)
+                arcTo(2.2f, 2.2f, 0f, true, true, 20f, 15.8f)
+                horizontalLineTo(18.8f)
+                verticalLineTo(18.6f)
+                quadTo(18.8f, 19.8f, 17.6f, 19.8f)
+                horizontalLineTo(6.4f)
+                quadTo(5.2f, 19.8f, 5.2f, 18.6f)
+                verticalLineTo(8.8f)
+                quadTo(5.2f, 7.6f, 6.4f, 7.6f)
+                close()
+            }
+        }.build()
+    }
+
     val Bookmark: ImageVector by lazy {
         ImageVector.Builder(
             name = "TaraBookmark",

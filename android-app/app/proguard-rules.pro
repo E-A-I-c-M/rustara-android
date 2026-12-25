@@ -8,3 +8,9 @@
 -keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
 -dontwarn java.awt.**
 -dontwarn org.slf4j.**
+
+# GeckoView: reflection/JNI entry points inside the engine.
+-keep class org.mozilla.geckoview.** { *; }
+-keep class org.mozilla.gecko.** { *; }
+-dontwarn org.mozilla.**
+-dontwarn kotlinx.**

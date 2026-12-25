@@ -74,6 +74,13 @@ fun TaraApp(viewModel: TaraViewModel) {
             ThemePrefs.write(context, mode)
         }
     }
+    var searchSettings by remember { mutableStateOf(SearchPrefs.read(context)) }
+    val onSearchSettingsChange = remember {
+        { next: SearchSettings ->
+            searchSettings = next
+            SearchPrefs.write(context, next)
+        }
+    }
     ZenTheme(darkTheme = darkTheme, amoled = amoled) {
         val spaces by viewModel.spaces.collectAsState()
         val tabs by viewModel.tabs.collectAsState()
@@ -90,7 +97,7 @@ fun TaraApp(viewModel: TaraViewModel) {
         var sheet by remember { mutableStateOf<Sheet?>(null) }
         var showSaveDialog by remember { mutableStateOf(false) }
         val chrome = remember { BrowserChromeState() }
-        val controller = remember { BrowserController() }
+        val controller = remember { GeckoBrowserController() }
         val snackbarHostState = remember { SnackbarHostState() }
         val colors = zen
 
@@ -260,6 +267,7 @@ fun TaraApp(viewModel: TaraViewModel) {
                     controller = controller,
                     isBookmarked = isBookmarked,
                     onToggleBookmark = onToggleBookmark,
+                    searchTemplate = searchSettings.template,
                     onOpenOverview = onOpenOverview,
                     onNewPage = onNewPageInBrowser,
                     onSave = onSaveTab,
@@ -275,12 +283,18 @@ fun TaraApp(viewModel: TaraViewModel) {
                         busy = busy,
                         themeMode = themeMode,
                         onThemeModeChange = onThemeModeChange,
+                        searchSettings = searchSettings,
+                        onSearchSettingsChange = onSearchSettingsChange,
                         onDismiss = onDismissSheet,
                         onSignIn = onSignIn,
                         onSignOut = onSignOut,
                         onSyncNow = onSyncNow,
                         onAddFilters = onAddFilters,
                         onClearFilters = onClearFilters,
+                        onOpenAddonsSite = {
+                            sheet = null
+                            openInBrowser("https://addons.mozilla.org/en-US/android/", Screen.Overview)
+                        },
                     )
 
                     Sheet.Archive -> ArchiveSheet(

@@ -6,15 +6,19 @@ plugins {
 
 android {
     namespace = "com.tara.browser"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.tara.browser"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         vectorDrawables { useSupportLibrary = true }
+        // GeckoView ships native libraries for every ABI; Rustara targets arm64.
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     buildTypes {
@@ -65,5 +69,7 @@ dependencies {
     implementation("net.java.dev.jna:jna:5.15.0@aar")
     // Rasterizes synced SVG favicons/data-URL icons on every API level.
     implementation("com.caverock:androidsvg-aar:1.4")
+    // Mozilla GeckoView: the browser engine + WebExtensions (Firefox add-ons).
+    implementation("org.mozilla.geckoview:geckoview:146.0.20251217121356")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

@@ -540,7 +540,7 @@ private fun SpacePage(
                     }
                     Spacer(Modifier.width(12.dp))
                     Text(
-                        text = "New tab",
+                        text = "New tab in ${space.name.ifBlank { "Space" }}",
                         style = ZenType.tabTitle,
                         color = colors.ink60,
                     )
