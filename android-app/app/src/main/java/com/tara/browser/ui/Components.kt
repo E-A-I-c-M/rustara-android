@@ -79,8 +79,11 @@ private val XML_ESCAPES = listOf(
  * time a row scrolls back into composition; the LRU keeps that work off the
  * frame path.
  */
-private object FaviconCache {
+internal object FaviconCache {
     private const val MAX_EDGE_PX = 72
+
+    /** Bumped when a network-fetched icon lands so visible rows pick it up. */
+    val tick = mutableStateOf(0)
 
     private val cache = object : LruCache<String, ImageBitmap>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ImageBitmap): Int =
@@ -90,29 +93,29 @@ private object FaviconCache {
 
     fun keyFor(faviconUrl: String): String = "${faviconUrl.length}:${faviconUrl.hashCode()}"
     fun peek(key: String): ImageBitmap? = cache.get(key)
-    fun put(key: String, bitmap: ImageBitmap) { cache.put(key, bitmap) }
+    fun put(key: String, bitmap: ImageBitmap) {
+        cache.put(key, bitmap)
+        if (key.startsWith("web:")) tick.value += 1
+    }
     fun markFailed(key: String) { failed.add(key) }
     fun hasFailed(key: String): Boolean = failed.contains(key)
 
-    /** Decodes `data:image/...` payloads (PNG/JPEG/WebP/GIF, ICO, SVG). */
-    fun decode(favicon: String?): ImageBitmap? {
-        val clean = favicon?.trim().orEmpty()
-        if (!clean.startsWith("data:image/")) return null
-        val comma = clean.indexOf(',')
-        if (comma < 0) return null
-        val meta = clean.substring(0, comma).lowercase()
-        val payload = clean.substring(comma + 1)
-        val isSvg = meta.contains("svg")
-        val bytes = if (meta.contains(";base64")) {
-            runCatching { Base64.decode(payload, Base64.DEFAULT) }.getOrNull()
-        } else {
-            runCatching { java.net.URLDecoder.decode(payload, "UTF-8").toByteArray() }.getOrNull()
-        } ?: return null
+    /** Clears session failures for network-fetched icons so a new prefetch retries. */
+    fun resetWebFailures() {
+        synchronized(failed) { failed.removeAll { it.startsWith("web:") } }
+    }
 
-        if (isSvg) return rasterizeSvg(bytes)
-
-        // BitmapFactory handles PNG, JPEG, WebP and GIF; ICO needs its largest
-        // frame isolated first; anything else falls back to an initial tile.
+    /**
+     * Decodes raw favicon bytes: SVG markup, ICO (largest frame), PNG, JPEG,
+     * WebP or GIF — downscaled for list rows.
+     */
+    fun decodeBytes(bytes: ByteArray): ImageBitmap? {
+        if (bytes.size < 8) return null
+        val head = String(bytes, 0, minOf(bytes.size, 512), Charsets.UTF_8).trimStart()
+        if (head.isNotEmpty() && head[0] == '<') {
+            val text = runCatching { String(bytes, Charsets.UTF_8) }.getOrNull() ?: return null
+            return if (text.contains("<svg", ignoreCase = true)) rasterizeSvg(bytes) else null
+        }
         val raw = runCatching {
             val candidate = if (isIco(bytes)) largestIcoFrame(bytes) ?: bytes else bytes
             BitmapFactory.decodeByteArray(candidate, 0, candidate.size)
@@ -132,6 +135,25 @@ private object FaviconCache {
             raw
         }
         return bitmap.asImageBitmap()
+    }
+
+    /** Decodes `data:image/...` payloads (PNG/JPEG/WebP/GIF, ICO, SVG). */
+    fun decode(favicon: String?): ImageBitmap? {
+        val clean = favicon?.trim().orEmpty()
+        if (!clean.startsWith("data:image/")) return null
+        val comma = clean.indexOf(',')
+        if (comma < 0) return null
+        val meta = clean.substring(0, comma).lowercase()
+        val payload = clean.substring(comma + 1)
+        val isSvg = meta.contains("svg")
+        val bytes = if (meta.contains(";base64")) {
+            runCatching { Base64.decode(payload, Base64.DEFAULT) }.getOrNull()
+        } else {
+            runCatching { java.net.URLDecoder.decode(payload, "UTF-8").toByteArray() }.getOrNull()
+        } ?: return null
+
+        if (isSvg) return rasterizeSvg(bytes)
+        return decodeBytes(bytes)
     }
 
     private fun rasterizeSvg(bytes: ByteArray): ImageBitmap? = runCatching {
@@ -325,30 +347,61 @@ fun ZenSyncedIcon(
 
 /**
  * The site's favicon: a synced `data:image/...` bitmap when decodable
- * (cached, decoded off the main thread), otherwise the site's initial in a
- * soft rounded square.
+ * (cached, decoded off the main thread), or — when [loadFromWeb] is set and no
+ * inline icon exists, as for bookmarks — a favicon fetched in the background
+ * from the site / logo service and cached on disk. Falls back to the site's
+ * initial in a soft rounded square while nothing is available.
  */
 @Composable
-fun SiteIcon(url: String, faviconUrl: String? = null, size: Dp, modifier: Modifier = Modifier) {
-    val key = remember(faviconUrl) {
+fun SiteIcon(
+    url: String,
+    faviconUrl: String? = null,
+    size: Dp,
+    modifier: Modifier = Modifier,
+    loadFromWeb: Boolean = false,
+) {
+    val context = LocalContext.current
+    val dataKey = remember(faviconUrl) {
         val clean = faviconUrl?.trim().orEmpty()
         if (clean.startsWith("data:image/")) FaviconCache.keyFor(clean) else null
     }
-    var bitmap by remember(key) { mutableStateOf(key?.let(FaviconCache::peek)) }
-    // A cached icon needs no coroutine at all: scrolling rows in and out of the
-    // list only reads the LRU instead of launching and cancelling an effect.
-    if (bitmap == null && key != null && !FaviconCache.hasFailed(key)) {
-        LaunchedEffect(key) {
-            val decoded = withContext(Dispatchers.Default) { FaviconCache.decode(faviconUrl) }
-            if (decoded != null) {
-                FaviconCache.put(key, decoded)
-                bitmap = decoded
-            } else {
-                FaviconCache.markFailed(key)
+    val webKey = remember(url, dataKey, loadFromWeb) {
+        if (loadFromWeb && dataKey == null) BookmarkFavicons.cacheKey(url) else null
+    }
+    // Reading the tick lets a background prefetch update a row already on screen.
+    val tick = if (webKey != null) FaviconCache.tick.value else 0
+
+    var decoded by remember(dataKey, webKey) {
+        mutableStateOf(dataKey?.let(FaviconCache::peek) ?: webKey?.let { FaviconCache.peek(it) })
+    }
+    val fromCache = if (decoded == null && webKey != null) {
+        if (tick >= 0) FaviconCache.peek(webKey) else null
+    } else {
+        null
+    }
+    val image = decoded ?: fromCache
+
+    if (image == null) {
+        if (dataKey != null && !FaviconCache.hasFailed(dataKey)) {
+            LaunchedEffect(dataKey) {
+                val result = withContext(Dispatchers.Default) { FaviconCache.decode(faviconUrl) }
+                if (result != null) {
+                    FaviconCache.put(dataKey, result)
+                    decoded = result
+                } else {
+                    FaviconCache.markFailed(dataKey)
+                }
+            }
+        } else if (webKey != null && !FaviconCache.hasFailed(webKey)) {
+            LaunchedEffect(webKey) {
+                val result = withContext(Dispatchers.IO) {
+                    BookmarkFavicons.load(context.applicationContext, url)
+                }
+                if (result != null) decoded = result
             }
         }
     }
-    val image = bitmap
+
     if (image != null) {
         Image(
             bitmap = image,

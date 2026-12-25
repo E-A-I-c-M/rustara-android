@@ -8,10 +8,10 @@ use std::sync::Mutex;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::error::TaraError;
-use crate::models::{SyncStatus, TabItem, ZenSpace};
+use crate::models::{BookmarkItem, SyncStatus, TabItem, ZenSpace};
 
 /// Bump this and add a `if version < N` block in [`migrate`] for schema changes.
-pub const SCHEMA_VERSION: i32 = 1;
+pub const SCHEMA_VERSION: i32 = 2;
 
 /// Keys stored in the `sync_state` key/value table (FxA credentials + sync metadata).
 pub const STATE_ACCOUNT_EMAIL: &str = "fxa.account_email";
@@ -71,6 +71,24 @@ CREATE TABLE IF NOT EXISTS sync_state (
     value TEXT NOT NULL
 );
 "#;
+
+/// Schema v2: bookmarks — local ("Custom") bookmarks plus the read-only
+/// mirror of Firefox Sync's `bookmarks` collection (`source = 'zen'`).
+const V2_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS bookmarks (
+    id TEXT PRIMARY KEY NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL,
+    folder TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'local',
+    position INTEGER NOT NULL DEFAULT 0,
+    added_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_bookmarks_source_position ON bookmarks (source, position);
+"#;
+
+const BOOKMARK_COLUMNS: &str = "id, title, url, folder, source";
 
 const SPACE_COLUMNS: &str = "id, name, icon, theme_colors, is_default, position";
 const TAB_COLUMNS: &str =
@@ -402,6 +420,105 @@ impl Database {
         Ok(removed > 0)
     }
 
+    // ------------------------------------------------------------- bookmarks
+
+    /// All bookmarks: local ("Custom") bookmarks first, then the synced Zen
+    /// bookmarks, each group in display order.
+    pub fn list_bookmarks(&self) -> Result<Vec<BookmarkItem>, TaraError> {
+        let conn = self.conn.lock()?;
+        let sql = format!(
+            "SELECT {BOOKMARK_COLUMNS} FROM bookmarks
+             ORDER BY CASE source WHEN 'local' THEN 0 ELSE 1 END, position ASC, title COLLATE NOCASE ASC, id ASC"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([], row_to_bookmark)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn local_bookmark_by_url(&self, url: &str) -> Result<Option<BookmarkItem>, TaraError> {
+        let conn = self.conn.lock()?;
+        let sql = format!(
+            "SELECT {BOOKMARK_COLUMNS} FROM bookmarks WHERE source = 'local' AND url = ?1 LIMIT 1"
+        );
+        Ok(conn
+            .query_row(&sql, params![url], row_to_bookmark)
+            .optional()?)
+    }
+
+    /// Adds a local bookmark (or returns the existing one for the same URL).
+    pub fn add_local_bookmark(
+        &self,
+        id: &str,
+        title: &str,
+        url: &str,
+        added_at: i64,
+    ) -> Result<BookmarkItem, TaraError> {
+        let mut conn = self.conn.lock()?;
+        let tx = conn.transaction()?;
+        let existing_sql = format!(
+            "SELECT {BOOKMARK_COLUMNS} FROM bookmarks WHERE source = 'local' AND url = ?1 LIMIT 1"
+        );
+        if let Some(existing) = tx
+            .query_row(&existing_sql, params![url], row_to_bookmark)
+            .optional()?
+        {
+            return Ok(existing);
+        }
+        let position: i32 = tx.query_row(
+            "SELECT COALESCE(MAX(position) + 1, 0) FROM bookmarks WHERE source = 'local'",
+            [],
+            |row| row.get(0),
+        )?;
+        tx.execute(
+            "INSERT INTO bookmarks (id, title, url, folder, source, position, added_at)
+             VALUES (?1, ?2, ?3, '', 'local', ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET title = excluded.title, url = excluded.url",
+            params![id, title, url, position, added_at],
+        )?;
+        tx.commit()?;
+        Ok(BookmarkItem {
+            id: id.to_string(),
+            title: title.to_string(),
+            url: url.to_string(),
+            folder: String::new(),
+            is_local: true,
+        })
+    }
+
+    /// Deletes a local bookmark. Returns `true` if it existed.
+    pub fn remove_local_bookmark(&self, id: &str) -> Result<bool, TaraError> {
+        let conn = self.conn.lock()?;
+        let removed = conn.execute(
+            "DELETE FROM bookmarks WHERE id = ?1 AND source = 'local'",
+            params![id],
+        )?;
+        Ok(removed > 0)
+    }
+
+    /// Replaces the mirrored Zen bookmarks (transactional). Entries are
+    /// `(id, title, url, folder)` in display order.
+    pub fn replace_zen_bookmarks(
+        &self,
+        bookmarks: &[(String, String, String, String)],
+        pulled_at: i64,
+    ) -> Result<(), TaraError> {
+        let mut conn = self.conn.lock()?;
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM bookmarks WHERE source = 'zen'", [])?;
+        for (index, (id, title, url, folder)) in bookmarks.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO bookmarks (id, title, url, folder, source, position, added_at)
+                 VALUES (?1, ?2, ?3, ?4, 'zen', ?5, ?6)
+                 ON CONFLICT(id) DO UPDATE SET
+                    title = excluded.title, url = excluded.url, folder = excluded.folder,
+                    source = 'zen', position = excluded.position",
+                params![id, title, url, folder, index as i32, pulled_at],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     // ------------------------------------------------------------ sync state
 
     pub fn get_state(&self, key: &str) -> Result<Option<String>, TaraError> {
@@ -446,6 +563,9 @@ fn migrate(conn: &Connection) -> Result<(), TaraError> {
     if version < 1 {
         conn.execute_batch(V1_SCHEMA)?;
     }
+    if version < 2 {
+        conn.execute_batch(V2_SCHEMA)?;
+    }
     if version < SCHEMA_VERSION {
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
@@ -480,6 +600,17 @@ fn row_to_space(row: &Row<'_>) -> rusqlite::Result<ZenSpace> {
         theme_colors: serde_json::from_str(&theme_colors).unwrap_or_default(),
         is_default: row.get::<_, i64>(4)? != 0,
         position: row.get(5)?,
+    })
+}
+
+fn row_to_bookmark(row: &Row<'_>) -> rusqlite::Result<BookmarkItem> {
+    let source: String = row.get(4)?;
+    Ok(BookmarkItem {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        url: row.get(2)?,
+        folder: row.get(3)?,
+        is_local: source == "local",
     })
 }
 
@@ -850,7 +981,7 @@ mod tests {
     }
 
     #[test]
-    fn unlocked_tables_match_v1_schema() {
+    fn unlocked_tables_match_schema() {
         let db = memory_db();
         let conn = db.conn.lock().unwrap();
         let mut stmt = conn
@@ -861,6 +992,38 @@ mod tests {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        assert_eq!(tables, vec!["spaces", "sync_state", "tabs"]);
+        assert_eq!(tables, vec!["bookmarks", "spaces", "sync_state", "tabs"]);
+    }
+
+    #[test]
+    fn v1_database_migrates_to_v2_with_bookmarks_table() {
+        let path = std::env::temp_dir().join(format!(
+            "tara-migrate-{}-{}.db",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path_str = path.to_str().unwrap().to_string();
+        {
+            let conn = Connection::open(&path_str).unwrap();
+            conn.execute_batch(V1_SCHEMA).unwrap();
+            conn.execute(
+                "INSERT INTO spaces (id, name, icon, theme_colors, is_default, position) VALUES ('s1', 'Old', '', '[]', 1, 0)",
+                [],
+            )
+            .unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+        }
+        let db = Database::open(&path_str).unwrap();
+        assert_eq!(db.list_spaces().unwrap().len(), 1);
+        assert!(db.list_bookmarks().unwrap().is_empty());
+        {
+            let conn = db.conn.lock().unwrap();
+            let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+            assert_eq!(version, SCHEMA_VERSION);
+        }
+        let _ = std::fs::remove_file(&path);
     }
 }

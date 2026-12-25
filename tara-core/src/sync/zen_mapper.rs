@@ -1889,6 +1889,11 @@ fn sync_with_client(db: &Database, client: &StorageClient) -> Result<SyncSummary
     db.apply_spaces_pull(&spaces, &tabs, now_millis())?;
 
     let regular_tabs_pushed = push_regular_tabs(db, client)?;
+
+    // Bookmarks are a read-only mirror here: a failure must never abort the
+    // Spaces sync or wipe the previously cached Zen bookmarks.
+    let _ = super::bookmarks::pull_bookmarks_with_client(client, db);
+
     let last_synced_at = now_unix();
     db.set_state(STATE_LAST_SYNCED_AT, &last_synced_at.to_string())?;
     db.delete_state(STATE_LAST_ERROR)?;

@@ -132,6 +132,81 @@ object TaraIcons {
         }.build()
     }
 
+    val Appearance: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "TaraAppearance",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.7f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(12f, 3.8f)
+                arcTo(8.2f, 8.2f, 0f, true, true, 11.99f, 3.8f)
+                close()
+                moveTo(12f, 14.2f)
+                verticalLineTo(14.2f)
+            }
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(12f, 7.2f)
+                arcTo(4.8f, 4.8f, 0f, true, true, 11.99f, 7.2f)
+                close()
+            }
+        }.build()
+    }
+
+    val Bookmark: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "TaraBookmark",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(6.8f, 4.2f)
+                horizontalLineTo(17.2f)
+                verticalLineTo(20f)
+                lineTo(12f, 16.2f)
+                lineTo(6.8f, 20f)
+                close()
+            }
+        }.build()
+    }
+
+    val BookmarkFilled: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "TaraBookmarkFilled",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                fill = SolidColor(Color.Black),
+            ) {
+                moveTo(6.8f, 4.2f)
+                horizontalLineTo(17.2f)
+                verticalLineTo(20f)
+                lineTo(12f, 16.2f)
+                lineTo(6.8f, 20f)
+                close()
+            }
+        }.build()
+    }
+
     val ChevronRight: ImageVector by lazy {
         ImageVector.Builder(
             name = "TaraChevronRight",

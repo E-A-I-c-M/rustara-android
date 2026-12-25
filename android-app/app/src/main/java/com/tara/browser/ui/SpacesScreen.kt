@@ -2,6 +2,7 @@ package com.tara.browser.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +28,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -46,6 +48,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -54,26 +58,33 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tara.browser.R
 import kotlinx.coroutines.launch
+import uniffi.tara_core.BookmarkItem
 import uniffi.tara_core.TabItem
 import uniffi.tara_core.ZenSpace
 
 /**
  * The Zen Spaces view, following the official Tara layout: fixed Essentials
- * grid at the top, fixed Space header with a scrolling tab list, horizontal
- * paging between Spaces, and the icon-only Space switcher at the bottom.
+ * grid at the top, then a horizontal pager holding the two bookmark pages
+ * (Custom bookmarks and Zen bookmarks) and one page per Space, with a fixed
+ * Space header and scrolling tab list, and the icon-only switcher at the
+ * bottom. The small tab on the left edge opens the on-device tabs overview.
  */
 @Composable
 fun SpacesScreen(
     spaces: List<ZenSpace>,
     tabs: List<TabItem>,
+    bookmarks: List<BookmarkItem>,
     busy: Boolean,
+    signedIn: Boolean,
     selectedSpaceId: String?,
     onSelectSpace: (String) -> Unit,
     onOpenUrl: (String) -> Unit,
     onCloseRegular: (String) -> Unit,
+    onRemoveBookmark: (String) -> Unit,
+    onNewTabInSpace: (ZenSpace) -> Unit,
     onOpenOverview: () -> Unit,
-    onNewPage: () -> Unit,
     onSignIn: () -> Unit,
     onSyncNow: () -> Unit,
 ) {
@@ -85,113 +96,149 @@ fun SpacesScreen(
         tabs.filter { it.spaceId.isEmpty() && !it.isEssential && !it.isPinned }
             .sortedBy { it.position }
     }
+    val localBookmarks = remember(bookmarks) { bookmarks.filter { it.isLocal } }
+    val zenBookmarks = remember(bookmarks) { bookmarks.filter { !it.isLocal } }
+
+    // Pages: 0 = local bookmarks, 1 = Zen bookmarks, 2.. = spaces (or the
+    // spaceless home when there are no spaces yet).
+    val spacePageCount = orderedSpaces.size.coerceAtLeast(1)
+    val pageCount = 2 + spacePageCount
+    val selectedSpaceIndex = orderedSpaces.indexOfFirst { it.id == selectedSpaceId }
+    val initialPage = if (selectedSpaceIndex >= 0) 2 + selectedSpaceIndex else 2
+    val pagerState = rememberPagerState(
+        initialPage = initialPage.coerceIn(0, pageCount - 1),
+        pageCount = { pageCount },
+    )
+    val scope = rememberCoroutineScope()
+
+    val currentPage = pagerState.currentPage
+    val currentSpace = if (currentPage >= 2) orderedSpaces.getOrNull(currentPage - 2) else null
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (orderedSpaces.isEmpty()) {
-            NebelwaldBackground()
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding(),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 48.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    EmptySpacesCard(
-                        busy = busy,
-                        signedIn = false,
-                        onSignIn = onSignIn,
-                        onSyncNow = onSyncNow,
-                    )
-                }
-                SpaceSwitcherRow(
-                    spaces = emptyList(),
-                    selectedIndex = -1,
-                    onSelect = {},
-                    onOverview = onOpenOverview,
-                    modifier = Modifier
-                        .navigationBarsPadding()
-                        .padding(bottom = 10.dp),
-                )
-            }
-            return@Box
+    // Backdrop follows the settled space's theme colours; bookmark pages keep
+    // the neutral Nebelwald fog.
+    SpaceBackdrop(space = currentSpace)
+
+    LaunchedEffect(pagerState.settledPage, orderedSpaces) {
+        val settled = pagerState.settledPage
+        if (settled >= 2) {
+            orderedSpaces.getOrNull(settled - 2)?.let { onSelectSpace(it.id) }
         }
+    }
 
-        val initialPage = orderedSpaces.indexOfFirst { it.id == selectedSpaceId }.coerceAtLeast(0)
-        val pagerState = rememberPagerState(
-            initialPage = initialPage.coerceIn(0, orderedSpaces.lastIndex),
-            pageCount = { orderedSpaces.size },
-        )
-        val scope = rememberCoroutineScope()
-
-        // Backdrop follows the settled space's theme colours.
-        SpaceBackdrop(space = orderedSpaces.getOrNull(pagerState.currentPage) ?: orderedSpaces.first())
-
-        LaunchedEffect(pagerState.settledPage, orderedSpaces) {
-            orderedSpaces.getOrNull(pagerState.settledPage)?.let { onSelectSpace(it.id) }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding(),
-        ) {
-            // Essentials are shared across Spaces, so the grid stays pinned at
-            // the top while the tabs below swipe between Spaces — the same
-            // behavior as the official Spaces pager when grids match.
-            if (essentials.isNotEmpty()) {
-                EssentialsGrid(
-                    tabs = essentials,
-                    onOpenUrl = onOpenUrl,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp, bottom = 6.dp),
-                )
-            }
-            HorizontalPager(
-                state = pagerState,
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
+    ) {
+        // Essentials are shared across Spaces, so the grid stays pinned at the
+        // top while the pages below swipe — the official Spaces pager behavior.
+        if (essentials.isNotEmpty()) {
+            EssentialsGrid(
+                tabs = essentials,
+                onOpenUrl = onOpenUrl,
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                beyondViewportPageCount = 1,
-            ) { page ->
-                val space = orderedSpaces.getOrNull(page) ?: return@HorizontalPager
-                SpacePage(
-                    space = space,
-                    tabs = tabs,
-                    regular = regular,
-                    onOpenUrl = onOpenUrl,
-                    onCloseRegular = onCloseRegular,
-                )
-            }
-            SpaceSwitcherRow(
-                spaces = orderedSpaces,
-                selectedIndex = pagerState.currentPage,
-                onSelect = { index ->
-                    scope.launch { pagerState.animateScrollToPage(index) }
-                },
-                onOverview = onOpenOverview,
-                modifier = Modifier
-                    .navigationBarsPadding()
-                    .padding(top = 2.dp, bottom = 10.dp),
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 6.dp),
             )
         }
-
-        // The collapsed browser card on the left edge (opens a new page composer).
-        Box(
+        HorizontalPager(
+            state = pagerState,
             modifier = Modifier
-                .align(Alignment.CenterStart)
-                .padding(start = 4.dp)
-                .width(6.dp)
-                .height(116.dp)
-                .clip(CircleShape)
-                .background(zen.chrome.copy(alpha = 0.9f))
-                .clickable(onClick = onNewPage),
+                .weight(1f)
+                .fillMaxWidth(),
+            beyondViewportPageCount = 1,
+        ) { page ->
+            when (page) {
+                0 -> BookmarkPage(
+                    title = "Bookmarks",
+                    glyph = {
+                        Icon(
+                            imageVector = TaraIcons.Bookmark,
+                            contentDescription = null,
+                            tint = zen.ink,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    },
+                    items = localBookmarks,
+                    showFolders = false,
+                    emptyText = "No local bookmarks yet. Tap the bookmark icon in the browser's address bar to save a page here.",
+                    onOpenUrl = onOpenUrl,
+                    onRemove = onRemoveBookmark,
+                )
+                1 -> BookmarkPage(
+                    title = "Zen Bookmarks",
+                    glyph = {
+                        Image(
+                            painter = painterResource(R.drawable.ic_zen_ring),
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(zen.ink),
+                            modifier = Modifier.size(22.dp),
+                        )
+                    },
+                    items = zenBookmarks,
+                    showFolders = true,
+                    emptyText = if (signedIn) {
+                        "No Zen bookmarks yet — sync from Settings → Zen Sync to pull your Firefox bookmarks."
+                    } else {
+                        "Sign in with Firefox and sync to see your Zen bookmarks here."
+                    },
+                    onOpenUrl = onOpenUrl,
+                    onRemove = null,
+                )
+                else -> {
+                    val space = orderedSpaces.getOrNull(page - 2)
+                    if (space != null) {
+                        SpacePage(
+                            space = space,
+                            tabs = tabs,
+                            regular = regular,
+                            onOpenUrl = onOpenUrl,
+                            onCloseRegular = onCloseRegular,
+                            onNewTab = { onNewTabInSpace(space) },
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 24.dp, vertical = 24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            EmptySpacesCard(
+                                busy = busy,
+                                signedIn = signedIn,
+                                onSignIn = onSignIn,
+                                onSyncNow = onSyncNow,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        SpaceSwitcherRow(
+            spaces = orderedSpaces,
+            selectedPage = currentPage,
+            onSelectPage = { page ->
+                scope.launch { pagerState.animateScrollToPage(page) }
+            },
+            modifier = Modifier
+                .navigationBarsPadding()
+                .padding(top = 2.dp, bottom = 10.dp),
         )
+    }
+
+    // The small tab on the left edge opens the on-device tabs (open pages deck).
+    Box(
+        modifier = Modifier
+            .align(Alignment.CenterStart)
+            .padding(start = 4.dp)
+            .width(6.dp)
+            .height(116.dp)
+            .clip(CircleShape)
+            .background(zen.ink.copy(alpha = 0.85f))
+            .clickable(onClick = onOpenOverview)
+            .semantics { contentDescription = "Open tabs on this device" },
+    )
     }
 }
 
@@ -200,8 +247,8 @@ private fun SpaceBackdrop(space: ZenSpace?) {
     Box(modifier = Modifier.fillMaxSize()) {
         NebelwaldBackground()
         val themeColors = remember(space?.id, space?.themeColors) {
-        space?.themeColors?.mapNotNull(::parseThemeColor)?.take(4).orEmpty()
-    }
+            space?.themeColors?.mapNotNull(::parseThemeColor)?.take(4).orEmpty()
+        }
         if (themeColors.isNotEmpty()) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
@@ -225,6 +272,143 @@ private fun SpaceBackdrop(space: ZenSpace?) {
     }
 }
 
+// ---------------------------------------------------------------- bookmarks
+
+private sealed interface BookmarkRow {
+    data class Header(val text: String) : BookmarkRow
+    data class Entry(val item: BookmarkItem) : BookmarkRow
+}
+
+@Composable
+private fun BookmarkPage(
+    title: String,
+    glyph: @Composable () -> Unit,
+    items: List<BookmarkItem>,
+    showFolders: Boolean,
+    emptyText: String,
+    onOpenUrl: (String) -> Unit,
+    onRemove: ((String) -> Unit)?,
+) {
+    val colors = zen
+    val rows = remember(items, showFolders) {
+        buildList {
+            if (showFolders) {
+                var lastFolder: String? = null
+                for (item in items) {
+                    if (item.folder != lastFolder) {
+                        if (item.folder.isNotBlank()) add(BookmarkRow.Header(item.folder))
+                        lastFolder = item.folder
+                    }
+                    add(BookmarkRow.Entry(item))
+                }
+            } else {
+                items.forEach { add(BookmarkRow.Entry(it)) }
+            }
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(top = 2.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(modifier = Modifier.size(28.dp), contentAlignment = Alignment.CenterStart) {
+                glyph()
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = title,
+                style = ZenType.spaceTitle,
+                color = colors.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (rows.isEmpty()) {
+            Text(
+                text = emptyText,
+                style = ZenType.body,
+                color = colors.ink60,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 12.dp),
+            ) {
+                items(rows) { row ->
+                    when (row) {
+                        is BookmarkRow.Header -> Text(
+                            text = row.text.uppercase(),
+                            style = ZenType.deviceHeader,
+                            color = colors.ink45,
+                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp),
+                        )
+                        is BookmarkRow.Entry -> BookmarkRowItem(
+                            item = row.item,
+                            onOpen = { onOpenUrl(row.item.url) },
+                            onRemove = onRemove?.let { remove -> { remove(row.item.id) } },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BookmarkRowItem(
+    item: BookmarkItem,
+    onOpen: () -> Unit,
+    onRemove: (() -> Unit)?,
+) {
+    val colors = zen
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen)
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SiteIcon(url = item.url, faviconUrl = null, size = 22.dp, loadFromWeb = true)
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.title.ifBlank { item.url },
+                style = ZenType.tabTitle,
+                color = colors.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = displayHost(item.url).ifBlank { item.url },
+                fontSize = 13.sp,
+                color = colors.ink45,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (onRemove != null) {
+            IconButton(
+                onClick = onRemove,
+                modifier = Modifier.size(30.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "Remove bookmark",
+                    tint = colors.ink45,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------- spaces
+
 @Composable
 private fun SpacePage(
     space: ZenSpace,
@@ -232,6 +416,7 @@ private fun SpacePage(
     regular: List<TabItem>,
     onOpenUrl: (String) -> Unit,
     onCloseRegular: (String) -> Unit,
+    onNewTab: () -> Unit,
 ) {
     val colors = zen
     val pinned = remember(space.id, tabs) {
@@ -326,6 +511,38 @@ private fun SpacePage(
                         onOpen = { onOpenUrl(tab.url) },
                         onClose = { onCloseRegular(tab.id) },
                         modifier = Modifier.padding(horizontal = 20.dp),
+                    )
+                }
+            }
+            // Opens a fresh tab on the phone whose page is saved straight into
+            // this Zen Space (synced through the `spaces` collection).
+            item(key = "new-tab-${space.id}") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onNewTab)
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(colors.lift),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = null,
+                            tint = colors.ink60,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = "New tab",
+                        style = ZenType.tabTitle,
+                        color = colors.ink60,
                     )
                 }
             }
@@ -424,13 +641,12 @@ private fun EssentialsGrid(
 @Composable
 private fun SpaceSwitcherRow(
     spaces: List<ZenSpace>,
-    selectedIndex: Int,
-    onSelect: (Int) -> Unit,
-    onOverview: () -> Unit,
+    selectedPage: Int,
+    onSelectPage: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = zen
-    val itemCount = spaces.size.coerceAtLeast(1) + 1
+    val itemCount = spaces.size + 2
     val itemWidth: Dp = when {
         itemCount <= 5 -> 36.dp
         itemCount <= 8 -> 32.dp
@@ -446,30 +662,49 @@ private fun SpaceSwitcherRow(
         itemCount <= 8 -> 20.dp
         else -> 18.dp
     }
+
     LazyRow(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(spacing, Alignment.CenterHorizontally),
         contentPadding = PaddingValues(horizontal = 20.dp),
     ) {
-        // Leading glyph: the pages overview, separated by a thin rule.
-        item(key = "overview-glyph") {
+        // Two bookmark pages lead, separated from the Zen Spaces by a rule:
+        // the outline bookmark for this device's bookmarks and Zen's ring for
+        // the synced Zen bookmarks.
+        item(key = "local-bookmarks") {
             SwitcherSlot(
-                isSelected = false,
-                label = "Open pages overview",
+                isSelected = selectedPage == 0,
+                label = "Bookmarks",
                 itemWidth = itemWidth,
                 iconSize = iconSize,
-                onClick = onOverview,
+                onClick = { onSelectPage(0) },
             ) {
                 Icon(
-                    imageVector = TaraIcons.Pages,
+                    imageVector = TaraIcons.Bookmark,
                     contentDescription = null,
                     tint = colors.ink,
                     modifier = Modifier.size(iconSize),
                 )
             }
         }
-        item(key = "overview-divider") {
+        item(key = "zen-bookmarks") {
+            SwitcherSlot(
+                isSelected = selectedPage == 1,
+                label = "Zen Bookmarks",
+                itemWidth = itemWidth,
+                iconSize = iconSize,
+                onClick = { onSelectPage(1) },
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_zen_ring),
+                    contentDescription = null,
+                    colorFilter = ColorFilter.tint(colors.ink),
+                    modifier = Modifier.size(iconSize),
+                )
+            }
+        }
+        item(key = "bookmarks-divider") {
             Box(
                 modifier = Modifier
                     .width(1.5.dp)
@@ -479,11 +714,11 @@ private fun SpaceSwitcherRow(
         }
         itemsIndexed(spaces, key = { _, space -> space.id }) { index, space ->
             SwitcherSlot(
-                isSelected = index == selectedIndex,
+                isSelected = selectedPage == index + 2,
                 label = space.name.ifBlank { "Space" },
                 itemWidth = itemWidth,
                 iconSize = iconSize,
-                onClick = { onSelect(index) },
+                onClick = { onSelectPage(index + 2) },
             ) {
                 if (space.icon.isNotBlank() && ZenSyncedIcon(icon = space.icon, size = iconSize, tint = colors.ink)) {
                     // Drawn by ZenSyncedIcon.

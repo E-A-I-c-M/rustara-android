@@ -63,6 +63,11 @@ class BrowserController {
         if (webView !== view) webView = view
     }
 
+    /** Called when Compose releases the WebView; the next open queues a URL. */
+    fun detach(view: WebView) {
+        if (webView === view) webView = null
+    }
+
     val current: WebView? get() = webView
 
     /** Loads [url] now or as soon as the WebView is created. */
@@ -140,6 +145,10 @@ fun createBrowserWebView(
         builtInZoomControls = true
         displayZoomControls = false
         mediaPlaybackRequiresUserGesture = false
+        // Keep target="_blank" / window.open links inside this WebView so a
+        // page can never hand off to the system browser.
+        setSupportMultipleWindows(false)
+        javaScriptCanOpenWindowsAutomatically = false
         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         cacheMode = WebSettings.LOAD_DEFAULT
         userAgentString = userAgentString.replace("; wv", "")

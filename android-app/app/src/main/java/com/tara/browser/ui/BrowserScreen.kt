@@ -1,5 +1,6 @@
 package com.tara.browser.ui
 
+import android.view.ViewGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -64,6 +65,8 @@ fun BrowserScreen(
     viewModel: TaraViewModel,
     chrome: BrowserChromeState,
     controller: BrowserController,
+    isBookmarked: Boolean,
+    onToggleBookmark: () -> Unit,
     onOpenOverview: () -> Unit,
     onNewPage: () -> Unit,
     onSave: () -> Unit,
@@ -104,6 +107,13 @@ fun BrowserScreen(
                     view.loadUrl(pending)
                 }
                 view
+            },
+            onRelease = { view ->
+                // Leaving the browser releases the WebView; the next open
+                // queues its URL so the fresh WebView loads it in-app.
+                view.stopLoading()
+                (view.parent as? ViewGroup)?.removeView(view)
+                controller.detach(view)
             },
         )
 
@@ -281,6 +291,19 @@ fun BrowserScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                        if (chrome.hasPage) {
+                            IconButton(
+                                onClick = onToggleBookmark,
+                                modifier = Modifier.size(38.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (isBookmarked) TaraIcons.BookmarkFilled else TaraIcons.Bookmark,
+                                    contentDescription = if (isBookmarked) "Remove bookmark" else "Bookmark this page",
+                                    tint = if (isBookmarked) colors.ink else colors.ink60,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                         NavGlyph(
                             icon = if (chrome.loading) Icons.Outlined.Close else Icons.Outlined.Refresh,

@@ -77,3 +77,18 @@ pub struct SyncSummary {
     /// Unix timestamp in seconds when this sync completed.
     pub last_synced_at: i64,
 }
+
+/// A bookmark shown in the Spaces view's bookmark pages.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BookmarkItem {
+    /// Stable id: `local-<uuid>` for on-device bookmarks, `zen-<guid>` for
+    /// bookmarks pulled from Firefox Sync's `bookmarks` collection.
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    /// Folder path for synced bookmarks (e.g. "Mobile Bookmarks / rust lang");
+    /// empty for local bookmarks.
+    pub folder: String,
+    /// `true` for bookmarks saved on this device (the "Custom" page).
+    pub is_local: bool,
+}

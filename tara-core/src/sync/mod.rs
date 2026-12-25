@@ -12,6 +12,7 @@
 //!   tabs through the standard Firefox `tabs` collection.
 
 pub mod auth;
+pub mod bookmarks;
 pub mod client;
 pub mod crypto;
 pub mod hawk;

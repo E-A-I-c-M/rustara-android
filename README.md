@@ -1,9 +1,10 @@
-# Tara Browser for Android
+# Rustara Browser for Android
 
-A fast, lightweight Android browser where **90% of the logic lives in Rust**
-(`tara-core/`) and **10% lives in Kotlin / Jetpack Compose** (`android-app/`),
-with two-way sync to **Zen Browser Spaces, Essentials, Pinned Tabs and open
-tabs** through Mozilla Firefox Sync.
+The Rust edition of Tara Browser — a fast, lightweight Android browser where
+**90% of the logic lives in Rust** (`tara-core/`) and **10% lives in Kotlin /
+Jetpack Compose** (`android-app/`), with two-way sync to **Zen Browser Spaces,
+Essentials, Pinned Tabs and open tabs** through Mozilla Firefox Sync, plus a
+read-only mirror of your Zen bookmarks.
 
 ## Layout
 
@@ -14,11 +15,11 @@ tara-android/
 │   ├── Cargo.toml
 │   └── src/
 │       ├── lib.rs         # TaraEngine UniFFI object (API surface)
-│       ├── models.rs      # ZenSpace, TabItem, SyncStatus records
+│       ├── models.rs      # ZenSpace, TabItem, BookmarkItem, SyncStatus records
 │       ├── error.rs       # TaraError (uniffi::Error)
 │       ├── db.rs          # SQLite schema, migrations, CRUD, unit tests
 │       ├── adblock_engine.rs  # adblock::Engine wrapper + unit tests
-│       ├── sync/          # FxA auth, BSO crypto, Hawk, StorageClient, Zen mapper
+│       ├── sync/          # FxA auth, BSO crypto, Hawk, StorageClient, Zen mapper, bookmarks
 │       └── bin/uniffi-bindgen.rs
 ├── android-app/           # Kotlin + Jetpack Compose shell (UI only)
 │   └── app/src/main/
@@ -56,6 +57,12 @@ tara-android/
   checked against the Rust ad-blocker, Save-to-Space dialog (pinned / normal),
   FxA sign-in WebView, sync status and ad-block filter management. Typed in
   Maple Mono NF; R8-minified release build available.
+- **Rustara edition additions:** local ("Custom") bookmarks + read-only Zen
+  bookmarks from Firefox Sync's `bookmarks` collection (SQLite schema v2),
+  bookmark pages behind the bookmark/ring glyphs in the Spaces switcher, a
+  bookmark toggle in the browser address capsule, the left-edge black tab
+  opening the on-device tabs, and a System / Light / Dark / **AMOLED black**
+  appearance setting (Settings → Appearance → Theme).
 
 See [`STATUS.md`](STATUS.md) for test counts and remaining follow-ups.
 

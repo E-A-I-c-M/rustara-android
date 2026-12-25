@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "TaraBrowser"
+rootProject.name = "RustaraBrowser"
 include(":app")

@@ -1,7 +1,9 @@
 package com.tara.browser.ui
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,10 +34,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import com.tara.browser.TaraViewModel
 import uniffi.tara_core.SaveKind
 import uniffi.tara_core.ZenSpace
@@ -45,11 +51,35 @@ private enum class Sheet { Settings, Archive }
 
 @Composable
 fun TaraApp(viewModel: TaraViewModel) {
-    ZenTheme {
+    val context = LocalContext.current
+    var themeMode by remember { mutableStateOf(ThemePrefs.read(context)) }
+    val systemDark = isSystemInDarkTheme()
+    val darkTheme = when (themeMode) {
+        ThemeMode.SYSTEM -> systemDark
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK, ThemeMode.AMOLED -> true
+    }
+    val amoled = themeMode == ThemeMode.AMOLED
+    val view = LocalView.current
+    SideEffect {
+        val window = (view.context as? Activity)?.window ?: return@SideEffect
+        WindowCompat.getInsetsController(window, view).apply {
+            isAppearanceLightStatusBars = !darkTheme
+            isAppearanceLightNavigationBars = !darkTheme
+        }
+    }
+    val onThemeModeChange = remember {
+        { mode: ThemeMode ->
+            themeMode = mode
+            ThemePrefs.write(context, mode)
+        }
+    }
+    ZenTheme(darkTheme = darkTheme, amoled = amoled) {
         val spaces by viewModel.spaces.collectAsState()
         val tabs by viewModel.tabs.collectAsState()
         val status by viewModel.syncStatus.collectAsState()
         val adblockCount by viewModel.adblockCount.collectAsState()
+        val bookmarks by viewModel.bookmarks.collectAsState()
         val busy by viewModel.busy.collectAsState()
         val message by viewModel.message.collectAsState()
         val loginUrl by viewModel.loginUrl.collectAsState()
@@ -68,6 +98,10 @@ fun TaraApp(viewModel: TaraViewModel) {
             tabs.filter { it.spaceId.isEmpty() && !it.isEssential && !it.isPinned }
                 .sortedByDescending { it.lastAccessed }
         }
+        val browserUrl = chrome.url.ifBlank { controller.url() }
+        val isBookmarked = remember(bookmarks, browserUrl) {
+            bookmarks.any { it.isLocal && it.url == browserUrl }
+        }
 
         LaunchedEffect(message) {
             val text = message
@@ -82,6 +116,7 @@ fun TaraApp(viewModel: TaraViewModel) {
         // screen or the overview deck with fresh lambda instances.
         val openInBrowser = remember<(String, Screen) -> Unit> {
             { url, from ->
+                viewModel.clearPendingNewTabSpace()
                 chrome.editing = false
                 chrome.title = ""
                 chrome.url = url
@@ -108,15 +143,43 @@ fun TaraApp(viewModel: TaraViewModel) {
         val onOpenUrlFromOverview = remember { { url: String -> openInBrowser(url, Screen.Overview) } }
         val onOpenUrlFromSpaces = remember { { url: String -> openInBrowser(url, Screen.Spaces) } }
         val onCloseRegular = remember { { id: String -> viewModel.closeRegularTab(id) } }
-        val onNewPageFromOverview = remember { { openNewPage(Screen.Overview) } }
-        val onNewPageFromSpaces = remember { { openNewPage(Screen.Spaces) } }
-        val onNewPageInBrowser = remember { { openNewPage(returnScreen) } }
+        val onNewPageFromOverview = remember {
+            {
+                viewModel.clearPendingNewTabSpace()
+                openNewPage(Screen.Overview)
+            }
+        }
+        val onNewPageInBrowser = remember {
+            {
+                viewModel.clearPendingNewTabSpace()
+                openNewPage(returnScreen)
+            }
+        }
+        val onNewTabInSpace = remember { { space: ZenSpace ->
+            viewModel.armNewTabInSpace(space.id, space.name)
+            openNewPage(Screen.Spaces)
+        } }
         val onOpenSpaces = remember { { screen = Screen.Spaces } }
-        val onOpenOverview = remember { { screen = Screen.Overview } }
+        val onOpenOverview = remember {
+            {
+                viewModel.clearPendingNewTabSpace()
+                screen = Screen.Overview
+            }
+        }
         val onOpenSettings = remember { { sheet = Sheet.Settings } }
         val onOpenArchive = remember { { sheet = Sheet.Archive } }
         val onSaveTab = remember { { showSaveDialog = true } }
         val onSelectSpace = remember { { id: String? -> selectedSpaceId = id } }
+        val onRemoveBookmark = remember { { id: String -> viewModel.removeBookmark(id) } }
+        val onToggleBookmark = remember {
+            {
+                val url = chrome.url.ifBlank { controller.url() }
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    val title = chrome.title.ifBlank { displayHost(url).ifBlank { url } }
+                    viewModel.toggleBookmark(url, title)
+                }
+            }
+        }
         val onSignIn = remember { { viewModel.beginLogin() } }
         val onSyncNow = remember { { viewModel.syncNow() } }
         val onSignOut = remember { { viewModel.logout() } }
@@ -137,10 +200,16 @@ fun TaraApp(viewModel: TaraViewModel) {
             when {
                 chrome.editing -> {
                     chrome.editing = false
-                    if (!chrome.hasPage) screen = returnScreen
+                    if (!chrome.hasPage) {
+                        viewModel.clearPendingNewTabSpace()
+                        screen = returnScreen
+                    }
                 }
                 controller.canGoBack() -> controller.goBack()
-                else -> screen = returnScreen
+                else -> {
+                    viewModel.clearPendingNewTabSpace()
+                    screen = returnScreen
+                }
             }
         }
         BackHandler(enabled = screen == Screen.Spaces) {
@@ -171,13 +240,16 @@ fun TaraApp(viewModel: TaraViewModel) {
                 Screen.Spaces -> SpacesScreen(
                     spaces = spaces,
                     tabs = tabs,
+                    bookmarks = bookmarks,
                     busy = busy,
+                    signedIn = status?.isLoggedIn == true,
                     selectedSpaceId = selectedSpaceId,
                     onSelectSpace = onSelectSpace,
                     onOpenUrl = onOpenUrlFromSpaces,
                     onCloseRegular = onCloseRegular,
+                    onRemoveBookmark = onRemoveBookmark,
+                    onNewTabInSpace = onNewTabInSpace,
                     onOpenOverview = onOpenOverview,
-                    onNewPage = onNewPageFromSpaces,
                     onSignIn = onSignIn,
                     onSyncNow = onSyncNow,
                 )
@@ -186,6 +258,8 @@ fun TaraApp(viewModel: TaraViewModel) {
                     viewModel = viewModel,
                     chrome = chrome,
                     controller = controller,
+                    isBookmarked = isBookmarked,
+                    onToggleBookmark = onToggleBookmark,
                     onOpenOverview = onOpenOverview,
                     onNewPage = onNewPageInBrowser,
                     onSave = onSaveTab,
@@ -199,6 +273,8 @@ fun TaraApp(viewModel: TaraViewModel) {
                         status = status,
                         adblockCount = adblockCount,
                         busy = busy,
+                        themeMode = themeMode,
+                        onThemeModeChange = onThemeModeChange,
                         onDismiss = onDismissSheet,
                         onSignIn = onSignIn,
                         onSignOut = onSignOut,

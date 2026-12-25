@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Person
@@ -113,13 +114,15 @@ private fun ModalSheet(
     }
 }
 
-private enum class SettingsPage { Root, ZenSync, AdBlocking, About }
+private enum class SettingsPage { Root, ZenSync, Appearance, AdBlocking, About }
 
 @Composable
 fun SettingsSheet(
     status: SyncStatus?,
     adblockCount: UInt,
     busy: Boolean,
+    themeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit,
     onDismiss: () -> Unit,
     onSignIn: () -> Unit,
     onSignOut: () -> Unit,
@@ -133,6 +136,7 @@ fun SettingsSheet(
             SettingsPage.Root -> SettingsRoot(
                 status = status,
                 adblockCount = adblockCount,
+                themeMode = themeMode,
                 onOpen = { page = it },
                 onDismiss = onDismiss,
             )
@@ -146,6 +150,15 @@ fun SettingsSheet(
                     onSignIn = onSignIn,
                     onSignOut = onSignOut,
                     onSyncNow = onSyncNow,
+                )
+            }
+            SettingsPage.Appearance -> SettingsSubPage(
+                title = "Appearance",
+                onBack = { page = SettingsPage.Root },
+            ) {
+                AppearanceContent(
+                    themeMode = themeMode,
+                    onThemeModeChange = onThemeModeChange,
                 )
             }
             SettingsPage.AdBlocking -> SettingsSubPage(
@@ -173,6 +186,7 @@ fun SettingsSheet(
 private fun SettingsRoot(
     status: SyncStatus?,
     adblockCount: UInt,
+    themeMode: ThemeMode,
     onOpen: (SettingsPage) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -218,6 +232,15 @@ private fun SettingsRoot(
                     onClick = { onOpen(SettingsPage.ZenSync) },
                 )
             }
+            SectionLabel("Appearance")
+            SettingsGroup {
+                SettingRow(
+                    icon = TaraIcons.Appearance,
+                    title = "Theme",
+                    subtitle = themeMode.label,
+                    onClick = { onOpen(SettingsPage.Appearance) },
+                )
+            }
             SectionLabel("Saved")
             SettingsGroup {
                 SettingRow(
@@ -231,12 +254,58 @@ private fun SettingsRoot(
             SettingsGroup {
                 SettingRow(
                     icon = Icons.Outlined.Info,
-                    title = "About Tara Browser",
+                    title = "About",
                     subtitle = "Version 0.1.0",
                     onClick = { onOpen(SettingsPage.About) },
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun AppearanceContent(
+    themeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit,
+) {
+    val colors = zen
+    SettingsCard {
+        ThemeMode.entries.forEach { mode ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onThemeModeChange(mode) }
+                    .padding(vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = mode.label,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.ink,
+                    modifier = Modifier.weight(1f),
+                )
+                if (mode == themeMode) {
+                    Icon(
+                        imageVector = Icons.Outlined.Check,
+                        contentDescription = "Selected",
+                        tint = colors.ink,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+    }
+    SettingsCard {
+        Text(
+            text = "System follows your phone's dark mode. AMOLED black paints every " +
+                "ground pure #000000 with near-black cards, saving power on OLED " +
+                "screens and keeping the Nebelwald fog as a faint glow.",
+            style = ZenType.body,
+            color = colors.ink60,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+        )
     }
 }
 
@@ -578,7 +647,7 @@ private fun AboutContent() {
             Spacer(Modifier.width(14.dp))
             Column {
                 Text(
-                    text = "Tara Browser",
+                    text = "Rustara Browser",
                     fontSize = 22.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = colors.ink,
@@ -594,7 +663,7 @@ private fun AboutContent() {
             lineHeight = 21.sp,
         )
         Text(
-            text = "Rust core (tara-core) + Jetpack Compose shell. " +
+            text = "The Rust edition: tara-core (Rust) + a thin Jetpack Compose shell. " +
                 "Not affiliated with Zen Browser.",
             style = ZenType.body,
             color = colors.ink45,

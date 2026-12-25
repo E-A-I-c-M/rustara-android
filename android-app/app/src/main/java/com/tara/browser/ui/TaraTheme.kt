@@ -166,6 +166,46 @@ private val ZenDarkScheme = darkColorScheme(
     surfaceContainerHighest = HighestDark,
 )
 
+/** True-black palette for OLED panels: pure #000000 grounds, near-black cards. */
+private val ZenAmoledScheme = darkColorScheme(
+    primary = AccentDark,
+    onPrimary = Color.Black,
+    primaryContainer = Color(0xFF1F1F1F),
+    onPrimaryContainer = Color.White,
+    inversePrimary = AccentLight,
+    secondary = InkQuietDark,
+    onSecondary = Color.Black,
+    secondaryContainer = LiftDark,
+    onSecondaryContainer = Color.White,
+    tertiary = InkQuietDark,
+    onTertiary = Color.Black,
+    tertiaryContainer = Color(0xFF1F1F1F),
+    onTertiaryContainer = Color.White,
+    background = Color.Black,
+    onBackground = Color.White,
+    surface = Color.Black,
+    onSurface = Color.White,
+    surfaceVariant = Color(0xFF141414),
+    onSurfaceVariant = InkQuietDark,
+    surfaceTint = Color.Transparent,
+    inverseSurface = Color(0xFFE2E4E3),
+    inverseOnSurface = Color.Black,
+    error = ErrorDark,
+    onError = Color(0xFF690005),
+    errorContainer = Color(0xFF93000A),
+    onErrorContainer = Color(0xFFFFDAD6),
+    outline = OutlineDark,
+    outlineVariant = Color(0xFF242424),
+    scrim = Color.Black,
+    surfaceBright = Color(0xFF161616),
+    surfaceDim = Color.Black,
+    surfaceContainerLowest = Color.Black,
+    surfaceContainerLow = Color(0xFF080808),
+    surfaceContainer = Color(0xFF0C0C0C),
+    surfaceContainerHigh = Color(0xFF141414),
+    surfaceContainerHighest = Color(0xFF1C1C1C),
+)
+
 @Immutable
 class ZenColors(
     val paper: Color,
@@ -180,6 +220,7 @@ class ZenColors(
     val separator: Color,
     val space: Color,
     val chrome: Color,
+    val isAmoled: Boolean = false,
 ) {
     val ink60: Color get() = ink.copy(alpha = 0.6f)
     val ink55: Color get() = ink.copy(alpha = 0.55f)
@@ -191,7 +232,23 @@ class ZenColors(
     val ink6: Color get() = ink.copy(alpha = 0.06f)
 }
 
-fun zenColors(isDark: Boolean): ZenColors = if (isDark) {
+fun zenColors(isDark: Boolean, amoled: Boolean = false): ZenColors = if (isDark && amoled) {
+    ZenColors(
+        paper = Color.Black,
+        background = Color.Black,
+        ink = InkDark,
+        lift = LiftDark,
+        accent = AccentDark,
+        isDark = true,
+        sheet = Color(0xFF050505),
+        grouped = Color.Black,
+        cell = Color(0xFF0E0E0E),
+        separator = SeparatorDark,
+        space = Color.Black,
+        chrome = Color(0xFF1B1B1B),
+        isAmoled = true,
+    )
+} else if (isDark) {
     ZenColors(
         paper = OnAccentDark,
         background = BackgroundDark,
@@ -261,10 +318,15 @@ private val TaraTypography = BaseTypography.withFamily(MapleMonoNF)
 @Composable
 fun ZenTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    amoled: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val scheme = if (darkTheme) ZenDarkScheme else ZenLightScheme
-    CompositionLocalProvider(LocalZenColors provides zenColors(darkTheme)) {
+    val scheme = when {
+        darkTheme && amoled -> ZenAmoledScheme
+        darkTheme -> ZenDarkScheme
+        else -> ZenLightScheme
+    }
+    CompositionLocalProvider(LocalZenColors provides zenColors(darkTheme, amoled)) {
         MaterialTheme(
             colorScheme = scheme,
             typography = TaraTypography,
@@ -316,28 +378,34 @@ object ZenType {
  * every API level without blur.
  */
 @Composable
-fun NebelwaldBackground(modifier: Modifier = Modifier, dark: Boolean = isSystemInDarkTheme()) {
+fun NebelwaldBackground(
+    modifier: Modifier = Modifier,
+    dark: Boolean = LocalZenColors.current.isDark,
+    amoled: Boolean = LocalZenColors.current.isAmoled,
+) {
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Nebelwald.base(dark))
+            .background(if (amoled) Color.Black else Nebelwald.base(dark))
             .drawWithCache {
                 // The fog gradient is built once per size/theme, not per draw.
                 val w = size.width
                 val h = size.height
                 val radius = max(w, h) * 0.85f
+                val core = when {
+                    amoled -> Nebelwald.Fog.copy(alpha = 0.13f)
+                    dark -> Nebelwald.Fog.copy(alpha = 0.32f)
+                    else -> Nebelwald.Light.copy(alpha = 0.85f)
+                }
+                val mid = when {
+                    amoled -> Nebelwald.Accent.copy(alpha = 0.05f)
+                    dark -> Nebelwald.Accent.copy(alpha = 0.15f)
+                    else -> Nebelwald.Fog.copy(alpha = 0.18f)
+                }
                 val brush = Brush.radialGradient(
                     colorStops = arrayOf(
-                        0.0f to if (dark) {
-                            Nebelwald.Fog.copy(alpha = 0.32f)
-                        } else {
-                            Nebelwald.Light.copy(alpha = 0.85f)
-                        },
-                        0.45f to if (dark) {
-                            Nebelwald.Accent.copy(alpha = 0.15f)
-                        } else {
-                            Nebelwald.Fog.copy(alpha = 0.18f)
-                        },
+                        0.0f to core,
+                        0.45f to mid,
                         1.0f to Color.Transparent,
                     ),
                     center = Offset(w * 0.5f, h * 0.42f),

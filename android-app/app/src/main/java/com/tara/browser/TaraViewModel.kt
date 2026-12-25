@@ -10,11 +10,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.tara_core.AddTabOutcome
+import uniffi.tara_core.BookmarkItem
 import uniffi.tara_core.SaveKind
 import uniffi.tara_core.SyncStatus
 import uniffi.tara_core.TabItem
 import uniffi.tara_core.TaraEngine
 import uniffi.tara_core.TaraException
+import com.tara.browser.ui.BookmarkFavicons
 import uniffi.tara_core.ZenSpace
 import java.io.File
 import java.util.UUID
@@ -42,6 +44,9 @@ class TaraViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _adblockCount = MutableStateFlow(0u)
     val adblockCount: StateFlow<UInt> = _adblockCount.asStateFlow()
+
+    private val _bookmarks = MutableStateFlow<List<BookmarkItem>>(emptyList())
+    val bookmarks: StateFlow<List<BookmarkItem>> = _bookmarks.asStateFlow()
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
@@ -77,13 +82,32 @@ class TaraViewModel(app: Application) : AndroidViewModel(app) {
                 tabs = engine.listTabs(),
                 status = engine.syncStatus(),
                 adblockCount = engine.adblockListCount(),
+                bookmarks = engine.listBookmarks(),
             )
         }
         _spaces.value = snapshot.spaces
         _tabs.value = snapshot.tabs
         _syncStatus.value = snapshot.status
         _adblockCount.value = snapshot.adblockCount
+        _bookmarks.value = snapshot.bookmarks
         hasAdblockFilters.set(snapshot.adblockCount > 0u)
+        prefetchBookmarkFavicons(snapshot.bookmarks)
+    }
+
+    private suspend fun reloadBookmarksOnly() {
+        val fresh = withContext(Dispatchers.IO) { engine.listBookmarks() }
+        _bookmarks.value = fresh
+        prefetchBookmarkFavicons(fresh)
+    }
+
+    /** Warms the favicon cache for every bookmark, so icons are there before
+     *  the user opens the Bookmarks / Zen Bookmarks pages (no tab needed). */
+    private fun prefetchBookmarkFavicons(bookmarks: List<BookmarkItem>) {
+        if (bookmarks.isEmpty()) return
+        val urls = bookmarks.map { it.url }
+        viewModelScope.launch {
+            runCatching { BookmarkFavicons.prefetch(getApplication(), urls) }
+        }
     }
 
     /** Refreshes only the tab list so background page bookkeeping never
@@ -98,6 +122,7 @@ class TaraViewModel(app: Application) : AndroidViewModel(app) {
         val tabs: List<TabItem>,
         val status: SyncStatus,
         val adblockCount: UInt,
+        val bookmarks: List<BookmarkItem>,
     )
 
     private fun friendly(t: Throwable): String = when (t) {
@@ -235,47 +260,103 @@ class TaraViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------------------------------------------- local open tabs
 
+    /** Space waiting for the next page loaded in a new tab from its Space page. */
+    private var pendingNewTabSpace: Pair<String, String>? = null
+
+    /** Marks that the next new tab belongs to a Zen Space. */
+    fun armNewTabInSpace(spaceId: String, spaceName: String) {
+        pendingNewTabSpace = spaceId to spaceName
+    }
+
+    /** Cancels a pending Space new-tab (user navigated somewhere else). */
+    fun clearPendingNewTabSpace() {
+        pendingNewTabSpace = null
+    }
+
     /**
-     * Records a page visited in the in-app browser as a local regular tab
-     * (`spaceId = ""`, unpinned, non-essential) so the next sync can publish
-     * it to the standard Firefox `tabs` collection.
+     * Records a page visited in the in-app browser. A page opened from a
+     * Space's "New tab" button is saved straight into that Zen Space (normal
+     * tab, falling back to pinned when the desktop does not support normal
+     * tabs), so it is both open on the phone and synced to Zen. Everything
+     * else becomes a local regular tab (`spaceId = ""`, unpinned,
+     * non-essential) that the next sync publishes to Firefox's `tabs`
+     * collection.
      */
     fun recordPage(url: String, title: String?) {
         if (!url.startsWith("http://") && !url.startsWith("https://")) return
+        val pending = pendingNewTabSpace
+        if (pending != null) {
+            pendingNewTabSpace = null
+            val pageTitle = title?.takeIf { it.isNotBlank() } ?: url
+            val (spaceId, spaceName) = pending
+            viewModelScope.launch {
+                _busy.value = true
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        engine.saveTabToSpace(url, pageTitle, spaceId, null, SaveKind.NORMAL)
+                    }
+                }.onSuccess { outcome: AddTabOutcome ->
+                    runCatching { reloadTabsOnly() }
+                    val name = spaceName.ifBlank { "space" }
+                    tell(
+                        when {
+                            outcome.fellBackToPinned ->
+                                "Opened in \"$name\" — saved as pinned (normal tabs are not " +
+                                    "enabled on the synced desktop)"
+                            outcome.kind == SaveKind.NORMAL ->
+                                "Opened in \"$name\" and synced as a normal tab"
+                            else -> "Opened in \"$name\""
+                        }
+                    )
+                }.onFailure { error ->
+                    // Offline or signed out: keep the page as a local tab instead.
+                    runCatching {
+                        withContext(Dispatchers.IO) { saveRegularTabOnIo(url, title) }
+                        reloadTabsOnly()
+                    }
+                    tell(friendly(error))
+                }
+                _busy.value = false
+            }
+            return
+        }
         viewModelScope.launch {
             runCatching {
-                withContext(Dispatchers.IO) {
-                    val regular = engine.listTabs().filter {
-                        it.spaceId.isEmpty() && !it.isEssential && !it.isPinned
-                    }
-                    val existing = regular.firstOrNull { it.url == url }
-                    val now = System.currentTimeMillis() / 1000
-                    val tab = if (existing != null) {
-                        val nextTitle = title?.takeIf { it.isNotBlank() } ?: existing.title
-                        if (existing.title == nextTitle && existing.lastAccessed == now) {
-                            null
-                        } else {
-                            existing.copy(title = nextTitle, lastAccessed = now)
-                        }
-                    } else {
-                        TabItem(
-                            id = "local-${UUID.randomUUID()}",
-                            spaceId = "",
-                            url = url,
-                            title = title?.takeIf { it.isNotBlank() } ?: url,
-                            faviconUrl = "",
-                            isPinned = false,
-                            isEssential = false,
-                            position = (regular.maxOfOrNull { it.position } ?: -1) + 1,
-                            lastAccessed = now,
-                        )
-                    }
-                    if (tab != null) engine.upsertTab(tab)
-                }
+                withContext(Dispatchers.IO) { saveRegularTabOnIo(url, title) }
             }.onSuccess {
                 runCatching { reloadTabsOnly() }
             }
         }
+    }
+
+    /** Upserts a local regular tab for [url]; call on an IO dispatcher. */
+    private fun saveRegularTabOnIo(url: String, title: String?) {
+        val regular = engine.listTabs().filter {
+            it.spaceId.isEmpty() && !it.isEssential && !it.isPinned
+        }
+        val existing = regular.firstOrNull { it.url == url }
+        val now = System.currentTimeMillis() / 1000
+        val tab = if (existing != null) {
+            val nextTitle = title?.takeIf { it.isNotBlank() } ?: existing.title
+            if (existing.title == nextTitle && existing.lastAccessed == now) {
+                null
+            } else {
+                existing.copy(title = nextTitle, lastAccessed = now)
+            }
+        } else {
+            TabItem(
+                id = "local-${UUID.randomUUID()}",
+                spaceId = "",
+                url = url,
+                title = title?.takeIf { it.isNotBlank() } ?: url,
+                faviconUrl = "",
+                isPinned = false,
+                isEssential = false,
+                position = (regular.maxOfOrNull { it.position } ?: -1) + 1,
+                lastAccessed = now,
+            )
+        }
+        if (tab != null) engine.upsertTab(tab)
     }
 
     fun closeRegularTab(id: String) {
@@ -284,6 +365,40 @@ class TaraViewModel(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.IO) { engine.deleteTab(id) }
             }.onSuccess {
                 reloadTabsOnly()
+            }.onFailure { tell(friendly(it)) }
+        }
+    }
+
+    // ------------------------------------------------------------- bookmarks
+
+    /** Adds or removes the local bookmark for the current page. */
+    fun toggleBookmark(url: String, title: String) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val existing = engine.listBookmarks().firstOrNull { it.isLocal && it.url == url }
+                    if (existing != null) {
+                        engine.removeLocalBookmark(existing.id)
+                        false
+                    } else {
+                        engine.addLocalBookmark(url, title)
+                        true
+                    }
+                }
+            }.onSuccess { added ->
+                runCatching { reloadBookmarksOnly() }
+                tell(if (added) "Bookmark added" else "Bookmark removed")
+            }.onFailure { tell(friendly(it)) }
+        }
+    }
+
+    fun removeBookmark(id: String) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) { engine.removeLocalBookmark(id) }
+            }.onSuccess {
+                reloadBookmarksOnly()
+                tell("Bookmark removed")
             }.onFailure { tell(friendly(it)) }
         }
     }

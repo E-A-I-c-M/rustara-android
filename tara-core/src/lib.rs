@@ -15,7 +15,7 @@ use std::sync::Arc;
 use adblock_engine::AdblockEngine;
 use db::Database;
 use error::TaraError;
-use models::{AddTabOutcome, SaveKind, SyncStatus, SyncSummary, TabItem, ZenSpace};
+use models::{AddTabOutcome, BookmarkItem, SaveKind, SyncStatus, SyncSummary, TabItem, ZenSpace};
 
 uniffi::setup_scaffolding!();
 
@@ -126,6 +126,24 @@ impl TaraEngine {
     /// `tabs` collection. On failure records `sync.last_error` and returns it.
     pub fn sync_now(&self) -> Result<SyncSummary, TaraError> {
         Ok(sync::zen_mapper::sync_now(&self.db)?)
+    }
+
+    // -------------------------------------------------------------- bookmarks
+
+    /// All bookmarks: local ("Custom") bookmarks saved on this device first,
+    /// then the read-only mirror of Zen's Firefox Sync bookmarks.
+    pub fn list_bookmarks(&self) -> Result<Vec<BookmarkItem>, TaraError> {
+        Ok(self.db.list_bookmarks()?)
+    }
+
+    /// Saves a local bookmark for the current page (deduplicated by URL).
+    pub fn add_local_bookmark(&self, url: String, title: String) -> Result<BookmarkItem, TaraError> {
+        Ok(sync::bookmarks::add_local_bookmark(&self.db, &url, &title)?)
+    }
+
+    /// Removes a local bookmark. Returns `true` when it existed.
+    pub fn remove_local_bookmark(&self, id: String) -> Result<bool, TaraError> {
+        Ok(sync::bookmarks::remove_local_bookmark(&self.db, &id)?)
     }
 
     /// Saves a tab into a Zen Space. `folder_id` is optional and ignored for
