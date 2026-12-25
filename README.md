@@ -1,6 +1,6 @@
 # rustara for Android
 
-**rustara** — the Rust edition of Tara Browser: an Android browser with a **Rust core**
+**rustara** — the Rust edition of [Tara Browser](https://github.com/Kjell6/Tara-Browser): an Android browser with a **Rust core**
 (`tara-core/`, synced logic, storage, FxA + Firefox Sync) and a thin Kotlin /
 Jetpack Compose shell (`android-app/`). Pages are rendered by **Mozilla
 GeckoView**, so **Firefox extensions from addons.mozilla.org** can be installed
