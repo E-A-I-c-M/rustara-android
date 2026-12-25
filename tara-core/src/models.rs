@@ -40,3 +40,40 @@ pub struct SyncStatus {
     pub last_synced_at: Option<i64>,
     pub error_message: Option<String>,
 }
+
+/// How a saved tab is published to Zen Browser's `spaces` collection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum SaveKind {
+    /// A pinned tab in the Space (Zen's classic pinned tab; the default).
+    Pinned,
+    /// A normal (unpinned) tab, only written when the synced desktop pref
+    /// proves the browser supports normal-tab syncing. Otherwise the write
+    /// falls back to [`SaveKind::Pinned`].
+    Normal,
+}
+
+/// Result of saving a tab into a Zen Space through Firefox Sync.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AddTabOutcome {
+    /// The new Firefox Sync record id (lowercase UUID v4, also the Zen `tabId`).
+    pub record_id: String,
+    /// The kind actually written (may differ from the requested kind after a
+    /// fallback to pinned).
+    pub kind: SaveKind,
+    /// `true` when a [`SaveKind::Normal`] request was written as pinned because
+    /// the desktop browser's normal-tabs capability was not proven enabled.
+    pub fell_back_to_pinned: bool,
+}
+
+/// Result of one full sync run.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SyncSummary {
+    pub spaces: u32,
+    pub pinned_tabs: u32,
+    pub normal_tabs: u32,
+    pub essentials: u32,
+    /// Regular unpinned local tabs published to Firefox's `tabs` collection.
+    pub regular_tabs_pushed: u32,
+    /// Unix timestamp in seconds when this sync completed.
+    pub last_synced_at: i64,
+}

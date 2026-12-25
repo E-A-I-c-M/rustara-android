@@ -14,6 +14,15 @@ pub enum TaraError {
     Network(String),
     #[error("crypto error: {0}")]
     Crypto(String),
+    /// Mozilla Account auth failure (bad credentials, expired code, ...).
+    #[error("auth error: {0}")]
+    Auth(String),
+    /// Mozilla Account session is dead; the UI must sign out and explain why.
+    #[error("session expired: {0}")]
+    SessionInvalid(String),
+    /// Mozilla Account requested two-step authentication (FxA errno 103).
+    #[error("two-step authentication required")]
+    TotpRequired,
     #[error("internal error: {0}")]
     Internal(String),
 }

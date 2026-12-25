@@ -8,13 +8,14 @@ pub mod adblock_engine;
 pub mod db;
 pub mod error;
 pub mod models;
+pub mod sync;
 
 use std::sync::Arc;
 
 use adblock_engine::AdblockEngine;
 use db::Database;
 use error::TaraError;
-use models::{SyncStatus, TabItem, ZenSpace};
+use models::{AddTabOutcome, SaveKind, SyncStatus, SyncSummary, TabItem, ZenSpace};
 
 uniffi::setup_scaffolding!();
 
@@ -93,11 +94,59 @@ impl TaraEngine {
         self.db.delete_tab(&id)
     }
 
-    // ------------------------------------------------------------ sync state
+    // ---------------------------------------------------- Mozilla Account / sync
 
     /// Mozilla Account / Sync status for the UI.
     pub fn sync_status(&self) -> Result<SyncStatus, TaraError> {
         self.db.sync_status()
+    }
+
+    /// Starts the Mozilla Account OAuth (PKCE + scoped keys) sign-in flow.
+    /// Returns the `https://accounts.firefox.com/authorization?...` URL to load
+    /// in the sign-in WebView. The pending state is persisted in SQLite so the
+    /// flow survives process death.
+    pub fn begin_fxa_login(&self) -> Result<String, TaraError> {
+        Ok(sync::auth::begin_login(&self.db)?)
+    }
+
+    /// Completes sign-in from the OAuth redirect URL captured by the WebView
+    /// (`https://accounts.firefox.com/oauth/success/...?code=...&state=...`).
+    /// Exchanges the code, decrypts the scoped Sync key and stores the session.
+    pub fn complete_fxa_login(&self, redirect_url: String) -> Result<SyncStatus, TaraError> {
+        Ok(sync::auth::complete_login(&self.db, &redirect_url)?)
+    }
+
+    /// Signs out of Mozilla Account and clears all Sync keys/credentials.
+    pub fn fxa_logout(&self) -> Result<(), TaraError> {
+        Ok(sync::auth::logout(&self.db)?)
+    }
+
+    /// Runs a full sync: pulls Zen Spaces, Essentials and pinned/normal tabs
+    /// into SQLite, then publishes regular mobile tabs to the standard Firefox
+    /// `tabs` collection. On failure records `sync.last_error` and returns it.
+    pub fn sync_now(&self) -> Result<SyncSummary, TaraError> {
+        Ok(sync::zen_mapper::sync_now(&self.db)?)
+    }
+
+    /// Saves a tab into a Zen Space. `folder_id` is optional and ignored for
+    /// normal tabs. A [`SaveKind::Normal`] write falls back to pinned when the
+    /// desktop does not prove the normal-tabs capability.
+    pub fn save_tab_to_space(
+        &self,
+        url: String,
+        title: String,
+        space_id: String,
+        folder_id: Option<String>,
+        kind: SaveKind,
+    ) -> Result<AddTabOutcome, TaraError> {
+        Ok(sync::zen_mapper::push_tab(
+            &self.db,
+            &url,
+            &title,
+            &space_id,
+            folder_id.as_deref(),
+            kind,
+        )?)
     }
 
     // --------------------------------------------------------------- ad block

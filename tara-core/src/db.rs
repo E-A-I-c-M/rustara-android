@@ -16,6 +16,16 @@ pub const SCHEMA_VERSION: i32 = 1;
 /// Keys stored in the `sync_state` key/value table (FxA credentials + sync metadata).
 pub const STATE_ACCOUNT_EMAIL: &str = "fxa.account_email";
 pub const STATE_SESSION_TOKEN: &str = "fxa.session_token";
+pub const STATE_UID: &str = "fxa.uid";
+pub const STATE_REFRESH_TOKEN: &str = "fxa.refresh_token";
+pub const STATE_ACCESS_TOKEN: &str = "fxa.access_token";
+pub const STATE_ACCESS_TOKEN_EXPIRES_AT: &str = "fxa.access_token_expires_at";
+pub const STATE_KB_HEX: &str = "sync.kb_hex";
+pub const STATE_KSYNC_HEX: &str = "sync.ksync_hex";
+pub const STATE_TABS_CLIENT_ID: &str = "sync.tabs_client_id";
+pub const STATE_SCOPED_KEY_KID: &str = "sync.scoped_key_kid";
+pub const STATE_OAUTH_PENDING: &str = "fxa.oauth_pending";
+pub const STATE_SYNC_CREDENTIALS: &str = "sync.credentials";
 pub const STATE_LAST_SYNCED_AT: &str = "sync.last_synced_at";
 pub const STATE_LAST_ERROR: &str = "sync.last_error";
 
@@ -228,6 +238,163 @@ impl Database {
         Ok(())
     }
 
+    /// Regular local (mobile) tabs that have never been replaced by a remote
+    /// mirror: unpinned, non-essential and `synced_at = 0`. These are the tabs
+    /// published to the standard Firefox `tabs` collection.
+    pub fn list_local_regular_tabs(&self) -> Result<Vec<TabItem>, TaraError> {
+        let conn = self.conn.lock()?;
+        let sql = format!(
+            "SELECT {TAB_COLUMNS} FROM tabs
+             WHERE is_pinned = 0 AND is_essential = 0 AND synced_at = 0
+             ORDER BY position ASC, last_accessed DESC, id ASC"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map([], row_to_tab)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Upserts a tab and stamps its `synced_at` column (milliseconds). Used
+    /// for rows mirrored from Firefox Sync and for tabs just pushed remotely.
+    pub fn upsert_synced_tab(&self, tab: &TabItem, synced_at: i64) -> Result<(), TaraError> {
+        if tab.id.trim().is_empty() {
+            return Err(TaraError::InvalidInput("tab id must not be empty".into()));
+        }
+        if tab.url.trim().is_empty() {
+            return Err(TaraError::InvalidInput("tab url must not be empty".into()));
+        }
+        let conn = self.conn.lock()?;
+        conn.execute(
+            "INSERT INTO tabs (id, space_id, url, title, favicon_url, is_pinned, is_essential, position, last_accessed, synced_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(id) DO UPDATE SET
+                space_id = excluded.space_id,
+                url = excluded.url,
+                title = excluded.title,
+                favicon_url = excluded.favicon_url,
+                is_pinned = excluded.is_pinned,
+                is_essential = excluded.is_essential,
+                position = excluded.position,
+                last_accessed = excluded.last_accessed,
+                synced_at = excluded.synced_at",
+            params![
+                tab.id,
+                tab.space_id,
+                tab.url,
+                tab.title,
+                tab.favicon_url,
+                tab.is_pinned as i64,
+                tab.is_essential as i64,
+                tab.position,
+                tab.last_accessed,
+                synced_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Atomically replaces the remote mirror (Spaces and synced tabs) with a
+    /// freshly pulled snapshot. Local regular tabs (`synced_at = 0`) are left
+    /// untouched, and saved/pinned tabs that were never pushed also survive.
+    pub fn apply_spaces_pull(
+        &self,
+        spaces: &[ZenSpace],
+        tabs: &[TabItem],
+        pulled_at_ms: i64,
+    ) -> Result<(), TaraError> {
+        use std::collections::HashSet;
+
+        let space_ids: HashSet<&str> = spaces.iter().map(|s| s.id.as_str()).collect();
+        let tab_ids: HashSet<&str> = tabs.iter().map(|t| t.id.as_str()).collect();
+        let mut conn = self.conn.lock()?;
+        let tx = conn.transaction()?;
+
+        // Drop spaces that disappeared remotely (and their mirrored tabs).
+        let existing_space_ids: Vec<String> = {
+            let mut stmt = tx.prepare("SELECT id FROM spaces")?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        for id in existing_space_ids {
+            if !space_ids.contains(id.as_str()) {
+                tx.execute(
+                    "DELETE FROM tabs WHERE space_id = ?1 AND (synced_at > 0 OR is_pinned = 1 OR is_essential = 1)",
+                    params![id],
+                )?;
+                tx.execute("DELETE FROM spaces WHERE id = ?1", params![id])?;
+            }
+        }
+
+        // Upsert remote spaces.
+        for space in spaces {
+            let theme_colors = serde_json::to_string(&space.theme_colors)?;
+            tx.execute(
+                "INSERT INTO spaces (id, name, icon, theme_colors, is_default, position, synced_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    icon = excluded.icon,
+                    theme_colors = excluded.theme_colors,
+                    is_default = excluded.is_default,
+                    position = excluded.position,
+                    synced_at = excluded.synced_at",
+                params![
+                    space.id,
+                    space.name,
+                    space.icon,
+                    theme_colors,
+                    space.is_default as i64,
+                    space.position,
+                    pulled_at_ms,
+                ],
+            )?;
+        }
+
+        // Drop mirrored tabs that are no longer present remotely.
+        let existing_synced_ids: Vec<String> = {
+            let mut stmt = tx.prepare("SELECT id FROM tabs WHERE synced_at > 0")?;
+            let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        for id in existing_synced_ids {
+            if !tab_ids.contains(id.as_str()) {
+                tx.execute("DELETE FROM tabs WHERE id = ?1", params![id])?;
+            }
+        }
+
+        // Upsert mirrored tabs. Keep any existing local `last_accessed` when the
+        // remote record has none.
+        for tab in tabs {
+            tx.execute(
+                "INSERT INTO tabs (id, space_id, url, title, favicon_url, is_pinned, is_essential, position, last_accessed, synced_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                 ON CONFLICT(id) DO UPDATE SET
+                    space_id = excluded.space_id,
+                    url = excluded.url,
+                    title = excluded.title,
+                    favicon_url = excluded.favicon_url,
+                    is_pinned = excluded.is_pinned,
+                    is_essential = excluded.is_essential,
+                    position = excluded.position,
+                    last_accessed = CASE WHEN excluded.last_accessed > 0 THEN excluded.last_accessed ELSE tabs.last_accessed END,
+                    synced_at = excluded.synced_at",
+                params![
+                    tab.id,
+                    tab.space_id,
+                    tab.url,
+                    tab.title,
+                    tab.favicon_url,
+                    tab.is_pinned as i64,
+                    tab.is_essential as i64,
+                    tab.position,
+                    tab.last_accessed,
+                    pulled_at_ms,
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Returns `true` if the tab existed.
     pub fn delete_tab(&self, id: &str) -> Result<bool, TaraError> {
         let conn = self.conn.lock()?;
@@ -256,12 +423,17 @@ impl Database {
     pub fn sync_status(&self) -> Result<SyncStatus, TaraError> {
         let conn = self.conn.lock()?;
         let email = get_state(&conn, STATE_ACCOUNT_EMAIL)?;
-        let token = get_state(&conn, STATE_SESSION_TOKEN)?;
+        let session = get_state(&conn, STATE_SESSION_TOKEN)?;
+        let refresh = get_state(&conn, STATE_REFRESH_TOKEN)?;
+        let access = get_state(&conn, STATE_ACCESS_TOKEN)?;
         let last_synced_at = get_state(&conn, STATE_LAST_SYNCED_AT)?
             .and_then(|value| value.parse::<i64>().ok());
         let error_message = get_state(&conn, STATE_LAST_ERROR)?;
+        let is_logged_in = [session, refresh, access]
+            .iter()
+            .any(|t| t.as_deref().is_some_and(|v| !v.is_empty()));
         Ok(SyncStatus {
-            is_logged_in: token.is_some_and(|t| !t.is_empty()),
+            is_logged_in,
             account_email: email.filter(|e| !e.is_empty()),
             last_synced_at,
             error_message: error_message.filter(|e| !e.is_empty()),
