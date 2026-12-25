@@ -132,6 +132,8 @@ fun SettingsSheet(
     onThemeModeChange: (ThemeMode) -> Unit,
     searchSettings: SearchSettings,
     onSearchSettingsChange: (SearchSettings) -> Unit,
+    canInstallApps: Boolean,
+    onOpenInstallAppsSettings: () -> Unit,
     onDismiss: () -> Unit,
     onSignIn: () -> Unit,
     onSignOut: () -> Unit,
@@ -148,6 +150,8 @@ fun SettingsSheet(
                 adblockCount = adblockCount,
                 themeMode = themeMode,
                 searchSettings = searchSettings,
+                canInstallApps = canInstallApps,
+                onOpenInstallAppsSettings = onOpenInstallAppsSettings,
                 onOpen = { page = it },
                 onDismiss = onDismiss,
             )
@@ -214,6 +218,8 @@ private fun SettingsRoot(
     adblockCount: UInt,
     themeMode: ThemeMode,
     searchSettings: SearchSettings,
+    canInstallApps: Boolean,
+    onOpenInstallAppsSettings: () -> Unit,
     onOpen: (SettingsPage) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -284,6 +290,19 @@ private fun SettingsRoot(
                     title = "Extensions",
                     subtitle = "Firefox add-ons from addons.mozilla.org",
                     onClick = { onOpen(SettingsPage.Extensions) },
+                )
+            }
+            SectionLabel("Permissions")
+            SettingsGroup {
+                SettingRow(
+                    icon = TaraIcons.Download,
+                    title = "Install apps",
+                    subtitle = if (canInstallApps) {
+                        "Allowed from this source"
+                    } else {
+                        "Not allowed — tap to allow"
+                    },
+                    onClick = onOpenInstallAppsSettings,
                 )
             }
             SectionLabel("Saved")
@@ -433,7 +452,11 @@ private fun ExtensionsContent(onOpenAddonsSite: () -> Unit) {
         GeckoExtensions.install(context, url) { name, error ->
             scope.launch {
                 busy = false
-                status = if (error == null) "Installed $name" else "Install failed: $error"
+                status = when (error) {
+                    null -> "Installed $name"
+                    "cancelled" -> "Install cancelled"
+                    else -> "Install failed: $error"
+                }
                 refreshInstalled()
             }
         }
@@ -484,6 +507,16 @@ private fun ExtensionsContent(onOpenAddonsSite: () -> Unit) {
                             fontSize = 13.sp,
                             color = colors.ink45,
                         )
+                        if (extension.permissions.isNotEmpty()) {
+                            Text(
+                                text = "Permissions: ${summarizeExtensionPermissions(extension.permissions)}",
+                                fontSize = 12.sp,
+                                color = colors.ink45,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                lineHeight = 16.sp,
+                            )
+                        }
                     }
                     Switch(
                         checked = extension.enabled,

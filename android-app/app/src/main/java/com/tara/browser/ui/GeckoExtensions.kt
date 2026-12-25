@@ -22,6 +22,7 @@ internal object GeckoExtensions {
         val version: String,
         val description: String,
         val enabled: Boolean,
+        val permissions: List<String> = emptyList(),
     )
 
     data class StoreAddon(
@@ -53,6 +54,7 @@ internal object GeckoExtensions {
                         version = meta.version ?: "",
                         description = meta.description ?: "",
                         enabled = meta.enabled,
+                        permissions = meta.requiredPermissions?.toList().orEmpty(),
                     )
                 }
                 onResult(installed, null)
@@ -64,12 +66,24 @@ internal object GeckoExtensions {
     /** Installs an extension from an https .xpi URL (AMO download URL). */
     fun install(context: Context, url: String, onResult: (String?, String?) -> Unit) {
         val controller = controller(context)
+        val denialsBefore = ExtensionPermissionCenter.denials
         controller.install(url).accept(
             { ext ->
                 ext?.let { live[it.id] = it }
                 onResult(ext?.metaData?.name ?: "Extension", null)
             },
-            { error -> onResult(null, error?.message ?: "Install failed") },
+            { error ->
+                val message = error?.message ?: "Install failed"
+                // A denied permission prompt surfaces as a generic Gecko
+                // "Install failed" — report it as a deliberate cancel instead.
+                val promptDenied = ExtensionPermissionCenter.denials > denialsBefore
+                val cancelled = promptDenied ||
+                    message.contains("cancel", ignoreCase = true) ||
+                    message.contains("denied", ignoreCase = true) ||
+                    message.contains("abort", ignoreCase = true) ||
+                    message.contains("reject", ignoreCase = true)
+                onResult(null, if (cancelled) "cancelled" else message)
+            },
         )
     }
 

@@ -161,6 +161,32 @@ object TaraIcons {
         }.build()
     }
 
+    val Download: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "TaraDownload",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.7f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(12f, 4f)
+                verticalLineTo(14.6f)
+                moveTo(7.6f, 10.4f)
+                lineTo(12f, 14.8f)
+                lineTo(16.4f, 10.4f)
+                moveTo(4.8f, 19.2f)
+                horizontalLineTo(19.2f)
+            }
+        }.build()
+    }
+
     val Puzzle: ImageVector by lazy {
         ImageVector.Builder(
             name = "TaraPuzzle",

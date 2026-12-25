@@ -73,8 +73,14 @@ tara-android/
   `.xpi` URL. Also: bookmark favicons prefetched automatically, "+ New tab in
   <space>" row that syncs the first loaded page into that Space, search engine
   picker (Settings → Search: DuckDuckGo, Google, Brave, Bing, Ecosia,
-  Startpage, Custom template), and a dedicated bottom toolbar bezel that keeps
-  the page content clear of the address bar and dock.
+  Startpage, Custom template), extension permission prompts (every requested
+  add-on permission is listed in an Allow/Cancel dialog before install, and
+  shown on installed extensions), Firefox-style Android + site permissions
+  (camera, microphone, location, notifications, music/audio and photos/videos
+  requested at runtime; websites prompt in-app before Android does), an
+  "Install unknown apps" prompt + Settings → Permissions → Install apps row
+  for `REQUEST_INSTALL_PACKAGES`, and a dedicated bottom toolbar bezel that
+  keeps the page content clear of the address bar and dock.
 
 See [`STATUS.md`](STATUS.md) for test counts and remaining follow-ups.
 

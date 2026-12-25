@@ -1,6 +1,8 @@
 package com.tara.browser.ui
 
+import android.Manifest
 import android.content.Context
+import android.os.Build
 import com.tara.browser.TaraViewModel
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
@@ -37,8 +39,11 @@ object GeckoRuntimeHolder {
                             optionalPermissions: Array<String>,
                             dataCollectionPermissions: Array<String>,
                         ): GeckoResult<WebExtension.PermissionPromptResponse> =
-                            GeckoResult.fromValue(
-                                WebExtension.PermissionPromptResponse(true, true, true),
+                            ExtensionPermissionCenter.askInstall(
+                                extension,
+                                permissions,
+                                optionalPermissions,
+                                dataCollectionPermissions,
                             )
 
                         override fun onUpdatePrompt(
@@ -47,7 +52,12 @@ object GeckoRuntimeHolder {
                             optionalPermissions: Array<String>,
                             dataCollectionPermissions: Array<String>,
                         ): GeckoResult<org.mozilla.geckoview.AllowOrDeny> =
-                            GeckoResult.fromValue(org.mozilla.geckoview.AllowOrDeny.ALLOW)
+                            ExtensionPermissionCenter.askUpdate(
+                                extension,
+                                permissions,
+                                optionalPermissions,
+                                dataCollectionPermissions,
+                            )
 
                         override fun onOptionalPrompt(
                             extension: WebExtension,
@@ -55,7 +65,12 @@ object GeckoRuntimeHolder {
                             optionalPermissions: Array<String>,
                             dataCollectionPermissions: Array<String>,
                         ): GeckoResult<org.mozilla.geckoview.AllowOrDeny> =
-                            GeckoResult.fromValue(org.mozilla.geckoview.AllowOrDeny.ALLOW)
+                            ExtensionPermissionCenter.askOptional(
+                                extension,
+                                permissions,
+                                optionalPermissions,
+                                dataCollectionPermissions,
+                            )
                     }
                 runtime = created
                 created
@@ -142,6 +157,130 @@ class GeckoBrowser(
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 currentTitle = title.orEmpty()
                 chrome.title = currentTitle
+            }
+        }
+
+        // Firefox-style site permissions: ask in-app, then for the matching
+        // Android runtime permission, and hand the answer back to Gecko.
+        session.permissionDelegate = object : GeckoSession.PermissionDelegate {
+            override fun onAndroidPermissionsRequest(
+                session: GeckoSession,
+                permissions: Array<String>?,
+                callback: GeckoSession.PermissionDelegate.Callback,
+            ) {
+                val wanted = permissions?.toList().orEmpty()
+                if (wanted.isEmpty()) {
+                    callback.reject()
+                    return
+                }
+                RuntimePermissions.request(wanted) { granted ->
+                    if (granted) callback.grant() else callback.reject()
+                }
+            }
+
+            override fun onContentPermissionRequest(
+                session: GeckoSession,
+                perm: GeckoSession.PermissionDelegate.ContentPermission,
+            ): GeckoResult<Int> {
+                val host = siteHost(perm.uri)
+                return when (perm.permission) {
+                    GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION -> {
+                        val result = GeckoResult<Int>()
+                        SitePermissionCenter.ask(host, SitePermissionRequest.Kind.LOCATION) { allow ->
+                            if (!allow) {
+                                result.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+                                return@ask
+                            }
+                            RuntimePermissions.request(
+                                listOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                                )
+                            ) { granted ->
+                                result.complete(
+                                    if (granted) {
+                                        GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                                    } else {
+                                        GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+                                    }
+                                )
+                            }
+                        }
+                        result
+                    }
+
+                    GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION -> {
+                        val result = GeckoResult<Int>()
+                        SitePermissionCenter.ask(host, SitePermissionRequest.Kind.NOTIFICATIONS) { allow ->
+                            if (!allow) {
+                                result.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+                                return@ask
+                            }
+                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                                result.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW)
+                            } else {
+                                RuntimePermissions.request(
+                                    listOf(Manifest.permission.POST_NOTIFICATIONS)
+                                ) { granted ->
+                                    result.complete(
+                                        if (granted) {
+                                            GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                                        } else {
+                                            GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        result
+                    }
+
+                    GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE,
+                    GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE,
+                    GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE,
+                    GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS,
+                    -> GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW)
+
+                    else -> GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+                }
+            }
+
+            override fun onMediaPermissionRequest(
+                session: GeckoSession,
+                uri: String,
+                video: Array<GeckoSession.PermissionDelegate.MediaSource>?,
+                audio: Array<GeckoSession.PermissionDelegate.MediaSource>?,
+                callback: GeckoSession.PermissionDelegate.MediaCallback,
+            ) {
+                val host = siteHost(uri)
+                val wantsVideo = !video.isNullOrEmpty()
+                val wantsAudio = !audio.isNullOrEmpty()
+                if (!wantsVideo && !wantsAudio) {
+                    callback.reject()
+                    return
+                }
+                val kind = when {
+                    wantsVideo && wantsAudio -> SitePermissionRequest.Kind.CAMERA_AND_MICROPHONE
+                    wantsVideo -> SitePermissionRequest.Kind.CAMERA
+                    else -> SitePermissionRequest.Kind.MICROPHONE
+                }
+                SitePermissionCenter.ask(host, kind) { allow ->
+                    if (!allow) {
+                        callback.reject()
+                        return@ask
+                    }
+                    val androidPermissions = buildList {
+                        if (wantsVideo) add(Manifest.permission.CAMERA)
+                        if (wantsAudio) add(Manifest.permission.RECORD_AUDIO)
+                    }
+                    RuntimePermissions.request(androidPermissions) { granted ->
+                        if (granted) {
+                            callback.grant(video?.firstOrNull(), audio?.firstOrNull())
+                        } else {
+                            callback.reject()
+                        }
+                    }
+                }
             }
         }
     }
@@ -241,3 +380,7 @@ class GeckoBrowserController {
         }
     }
 }
+
+private fun siteHost(url: String?): String = runCatching {
+    android.net.Uri.parse(url.orEmpty()).host.orEmpty().removePrefix("www.")
+}.getOrDefault("")
