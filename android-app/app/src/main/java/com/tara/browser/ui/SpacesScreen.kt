@@ -140,6 +140,18 @@ fun SpacesScreen(
                 .fillMaxSize()
                 .statusBarsPadding(),
         ) {
+            // Essentials are shared across Spaces, so the grid stays pinned at
+            // the top while the tabs below swipe between Spaces — the same
+            // behavior as the official Spaces pager when grids match.
+            if (essentials.isNotEmpty()) {
+                EssentialsGrid(
+                    tabs = essentials,
+                    onOpenUrl = onOpenUrl,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 6.dp),
+                )
+            }
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier
@@ -150,7 +162,6 @@ fun SpacesScreen(
                 val space = orderedSpaces.getOrNull(page) ?: return@HorizontalPager
                 SpacePage(
                     space = space,
-                    essentials = essentials,
                     tabs = tabs,
                     regular = regular,
                     onOpenUrl = onOpenUrl,
@@ -217,7 +228,6 @@ private fun SpaceBackdrop(space: ZenSpace?) {
 @Composable
 private fun SpacePage(
     space: ZenSpace,
-    essentials: List<TabItem>,
     tabs: List<TabItem>,
     regular: List<TabItem>,
     onOpenUrl: (String) -> Unit,
@@ -234,16 +244,6 @@ private fun SpacePage(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        if (essentials.isNotEmpty()) {
-            EssentialsGrid(
-                tabs = essentials,
-                onOpenUrl = onOpenUrl,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp, bottom = 6.dp),
-            )
-        }
-
         // Fixed Space title, matching the tab rows' 28dp icon slot + 12dp gap.
         Row(
             modifier = Modifier
@@ -396,6 +396,7 @@ private fun EssentialsGrid(
         modifier = modifier.padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        var tileIndex = 0
         tabs.chunked(columns).forEach { rowTabs ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -408,6 +409,7 @@ private fun EssentialsGrid(
                         faviconUrl = tab.faviconUrl,
                         onClick = { onOpenUrl(tab.url) },
                         modifier = Modifier.weight(1f),
+                        index = tileIndex++,
                     )
                 }
                 repeat(columns - rowTabs.size) {

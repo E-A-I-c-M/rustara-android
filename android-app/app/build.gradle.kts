@@ -63,5 +63,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     // UniFFI 0.33 Kotlin bindings load the Rust cdylib through JNA.
     implementation("net.java.dev.jna:jna:5.15.0@aar")
+    // Rasterizes synced SVG favicons/data-URL icons on every API level.
+    implementation("com.caverock:androidsvg-aar:1.4")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

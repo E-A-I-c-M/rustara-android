@@ -1,10 +1,17 @@
 package com.tara.browser.ui
 
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.util.Base64
 import android.util.LruCache
 import androidx.compose.foundation.Image
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
@@ -35,7 +43,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.caverock.androidsvg.SVG
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.Collections
 
@@ -84,7 +94,7 @@ private object FaviconCache {
     fun markFailed(key: String) { failed.add(key) }
     fun hasFailed(key: String): Boolean = failed.contains(key)
 
-    /** Decodes `data:image/...` bitmap payloads, downscaled for list rows. */
+    /** Decodes `data:image/...` payloads (PNG/JPEG/WebP/GIF, ICO, SVG). */
     fun decode(favicon: String?): ImageBitmap? {
         val clean = favicon?.trim().orEmpty()
         if (!clean.startsWith("data:image/")) return null
@@ -92,34 +102,134 @@ private object FaviconCache {
         if (comma < 0) return null
         val meta = clean.substring(0, comma).lowercase()
         val payload = clean.substring(comma + 1)
-        // BitmapFactory handles PNG, JPEG, WebP and GIF; SVG/ICO fall back to initials.
-        if (!(meta.contains("png") || meta.contains("jpeg") || meta.contains("jpg") ||
-                meta.contains("webp") || meta.contains("gif"))
-        ) return null
+        val isSvg = meta.contains("svg")
         val bytes = if (meta.contains(";base64")) {
             runCatching { Base64.decode(payload, Base64.DEFAULT) }.getOrNull()
         } else {
             runCatching { java.net.URLDecoder.decode(payload, "UTF-8").toByteArray() }.getOrNull()
         } ?: return null
-        return runCatching {
-            val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
-            val largest = maxOf(raw.width, raw.height)
-            val bitmap = if (largest > MAX_EDGE_PX) {
-                val scale = MAX_EDGE_PX.toFloat() / largest
-                val scaled = android.graphics.Bitmap.createScaledBitmap(
-                    raw,
-                    maxOf(1, (raw.width * scale).toInt()),
-                    maxOf(1, (raw.height * scale).toInt()),
-                    true,
-                )
-                if (scaled !== raw) raw.recycle()
-                scaled
-            } else {
-                raw
-            }
-            bitmap.asImageBitmap()
-        }.getOrNull()
+
+        if (isSvg) return rasterizeSvg(bytes)
+
+        // BitmapFactory handles PNG, JPEG, WebP and GIF; ICO needs its largest
+        // frame isolated first; anything else falls back to an initial tile.
+        val raw = runCatching {
+            val candidate = if (isIco(bytes)) largestIcoFrame(bytes) ?: bytes else bytes
+            BitmapFactory.decodeByteArray(candidate, 0, candidate.size)
+        }.getOrNull() ?: return null
+        val largest = maxOf(raw.width, raw.height)
+        val bitmap = if (largest > MAX_EDGE_PX) {
+            val scale = MAX_EDGE_PX.toFloat() / largest
+            val scaled = android.graphics.Bitmap.createScaledBitmap(
+                raw,
+                maxOf(1, (raw.width * scale).toInt()),
+                maxOf(1, (raw.height * scale).toInt()),
+                true,
+            )
+            if (scaled !== raw) raw.recycle()
+            scaled
+        } else {
+            raw
+        }
+        return bitmap.asImageBitmap()
     }
+
+    private fun rasterizeSvg(bytes: ByteArray): ImageBitmap? = runCatching {
+        val svg = String(bytes, Charsets.UTF_8)
+        val parsed = SVG.getFromString(svg)
+        parsed.setDocumentWidth(MAX_EDGE_PX.toFloat())
+        parsed.setDocumentHeight(MAX_EDGE_PX.toFloat())
+        val bitmap = android.graphics.Bitmap.createBitmap(
+            MAX_EDGE_PX,
+            MAX_EDGE_PX,
+            android.graphics.Bitmap.Config.ARGB_8888,
+        )
+        parsed.renderToCanvas(Canvas(bitmap))
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        if (pixels.all { it == 0 }) {
+            bitmap.recycle()
+            null
+        } else {
+            // Trim transparent padding so the mark fills its 26dp slot.
+            val cropped = cropTransparent(bitmap)
+            if (cropped !== bitmap) bitmap.recycle()
+            cropped.asImageBitmap()
+        }
+    }.getOrNull()
+
+    private fun cropTransparent(source: android.graphics.Bitmap): android.graphics.Bitmap {
+        val w = source.width
+        val h = source.height
+        var left = w
+        var top = h
+        var right = -1
+        var bottom = -1
+        val row = IntArray(w)
+        for (y in 0 until h) {
+            source.getPixels(row, 0, w, 0, y, w, 1)
+            for (x in 0 until w) {
+                if ((row[x] ushr 24) > 8) {
+                    if (x < left) left = x
+                    if (x > right) right = x
+                    if (y < top) top = y
+                    if (y > bottom) bottom = y
+                }
+            }
+        }
+        if (right < left || bottom < top) return source
+        val cw = right - left + 1
+        val ch = bottom - top + 1
+        if (cw == w && ch == h) return source
+        // Square crop centred on the mark so non-square marks are not squashed.
+        val side = maxOf(cw, ch).coerceAtMost(maxOf(w, h))
+        val cx = (left + right) / 2
+        val cy = (top + bottom) / 2
+        val x0 = (cx - side / 2).coerceIn(0, (w - side).coerceAtLeast(0))
+        val y0 = (cy - side / 2).coerceIn(0, (h - side).coerceAtLeast(0))
+        val sw = side.coerceAtMost(w - x0)
+        val sh = side.coerceAtMost(h - y0)
+        return android.graphics.Bitmap.createBitmap(source, x0, y0, sw, sh)
+    }
+
+    // ---- ICO directory (largest frame, like the official FaviconDecoder) ----
+
+    private fun isIco(data: ByteArray): Boolean =
+        data.size > 6 && data[0].toInt() == 0 && data[1].toInt() == 0 &&
+            data[2].toInt() == 1 && data[3].toInt() == 0
+
+    private fun largestIcoFrame(data: ByteArray): ByteArray? {
+        if (!isIco(data)) return null
+        val count = readUShort(data, 4)
+        var bestArea = -1
+        var bestSize = -1
+        var bestOffset = -1
+        for (i in 0 until count) {
+            val base = 6 + i * 16
+            if (base + 16 > data.size) break
+            val w = (data[base].toInt() and 0xFF).let { if (it == 0) 256 else it }
+            val h = (data[base + 1].toInt() and 0xFF).let { if (it == 0) 256 else it }
+            val byteSize = readUInt(data, base + 8)
+            val offset = readUInt(data, base + 12)
+            val area = w * h
+            if (area > bestArea || (area == bestArea && byteSize > bestSize)) {
+                bestArea = area
+                bestSize = byteSize
+                bestOffset = offset
+            }
+        }
+        if (bestOffset < 0 || bestSize <= 0 || bestOffset + bestSize > data.size) return null
+        return data.copyOfRange(bestOffset, bestOffset + bestSize)
+    }
+
+    private fun readUShort(data: ByteArray, offset: Int): Int =
+        (data[offset].toInt() and 0xFF) or ((data[offset + 1].toInt() and 0xFF) shl 8)
+
+    private fun readUInt(data: ByteArray, offset: Int): Int =
+        (data[offset].toInt() and 0xFF) or
+            ((data[offset + 1].toInt() and 0xFF) shl 8) or
+            ((data[offset + 2].toInt() and 0xFF) shl 16) or
+            ((data[offset + 3].toInt() and 0xFF) shl 24)
 }
 
 /** The emoji inside Zen's emoji-as-SVG data URL, or null. */
@@ -303,7 +413,12 @@ fun RoundIconButton(
     }
 }
 
-/** Rounded tile used for essential shortcuts in the overview grid. */
+/**
+ * Rounded tile used for essential shortcuts in the overview grid, with the
+ * official Expressive press feel: the tile scales to 0.94, dims to 0.58 and
+ * tightens its corners while the finger is down, then springs back. Tiles
+ * also pop in with a short staggered spring when the grid first appears.
+ */
 @Composable
 fun EssentialTile(
     url: String,
@@ -311,19 +426,63 @@ fun EssentialTile(
     faviconUrl: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    index: Int = 0,
 ) {
     val colors = zen
-    Surface(
-        onClick = onClick,
-        modifier = modifier.height(56.dp),
-        shape = RoundedCornerShape(16.dp),
-        color = colors.lift,
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+
+    var appeared by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (index > 0) delay((index.coerceAtMost(12) * 22L))
+        appeared = true
+    }
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 700f),
+        label = "tilePressScale",
+    )
+    val pressAlpha by animateFloatAsState(
+        targetValue = if (pressed) 0.58f else 1f,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 800f),
+        label = "tilePressAlpha",
+    )
+    val corner by animateDpAsState(
+        targetValue = if (pressed) 8.dp else 16.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 650f),
+        label = "tilePressCorner",
+    )
+    val enterScale by animateFloatAsState(
+        targetValue = if (appeared) 1f else 0.86f,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 420f),
+        label = "tileEnterScale",
+    )
+    val enterAlpha by animateFloatAsState(
+        targetValue = if (appeared) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 600f),
+        label = "tileEnterAlpha",
+    )
+
+    val shape = RoundedCornerShape(corner)
+    Box(
+        modifier = modifier
+            .height(56.dp)
+            .graphicsLayer {
+                scaleX = pressScale * enterScale
+                scaleY = pressScale * enterScale
+                alpha = pressAlpha * enterAlpha
+            }
+            .clip(shape)
+            .background(colors.lift, shape)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClickLabel = title.ifBlank { null },
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.Center,
-        ) {
-            SiteIcon(url = url, faviconUrl = faviconUrl, size = 26.dp)
-        }
+        SiteIcon(url = url, faviconUrl = faviconUrl, size = 26.dp)
     }
 }
