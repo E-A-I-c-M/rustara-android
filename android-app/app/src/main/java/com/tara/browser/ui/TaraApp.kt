@@ -662,7 +662,7 @@ private fun InstallAppsPermissionDialog(
         shape = RoundedCornerShape(24.dp),
         title = {
             Text(
-                text = "Allow Rustara to install apps?",
+                text = "Allow rustara to install apps?",
                 style = ZenType.spaceTitle,
                 color = colors.ink,
             )
@@ -671,7 +671,7 @@ private fun InstallAppsPermissionDialog(
             Text(
                 text = "To open apps you download (APK files), Android needs you to allow " +
                     "\"Install unknown apps\" from this source. Tap Open settings and turn on " +
-                    "\"Allow from this source\" for Rustara Browser. Android has no popup for " +
+                    "\"Allow from this source\" for rustara. Android has no popup for " +
                     "this permission — it is always a toggle in Settings, just like in Firefox.",
                 style = ZenType.body,
                 color = colors.ink60,

@@ -319,7 +319,7 @@ private fun SettingsRoot(
                 SettingRow(
                     icon = Icons.Outlined.Info,
                     title = "About",
-                    subtitle = "Version 0.2.0 · GeckoView engine",
+                    subtitle = "Version 0.3.0 · GeckoView engine",
                     onClick = { onOpen(SettingsPage.About) },
                 )
             }
@@ -1066,12 +1066,12 @@ private fun AboutContent() {
             Spacer(Modifier.width(14.dp))
             Column {
                 Text(
-                    text = "Rustara Browser",
+                    text = "rustara",
                     fontSize = 22.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = colors.ink,
                 )
-                Text(text = "Version 0.2.0 · GeckoView engine", fontSize = 14.sp, color = colors.ink60)
+                Text(text = "Version 0.3.0 · GeckoView engine", fontSize = 14.sp, color = colors.ink60)
             }
         }
         Text(
@@ -1082,7 +1082,7 @@ private fun AboutContent() {
             lineHeight = 21.sp,
         )
         Text(
-            text = "The Rust edition: tara-core (Rust) + Mozilla GeckoView + a thin " +
+            text = "A calm, private browser: tara-core (Rust) + Mozilla GeckoView + a thin " +
                 "Jetpack Compose shell. Firefox extensions supported. " +
                 "Not affiliated with Zen Browser.",
             style = ZenType.body,

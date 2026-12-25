@@ -12,8 +12,8 @@ android {
         applicationId = "com.tara.browser"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
         vectorDrawables { useSupportLibrary = true }
         // GeckoView ships native libraries for every ABI; Rustara targets arm64.
         ndk {
