@@ -4,26 +4,39 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.view.ViewGroup
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -38,19 +51,87 @@ private val FONT_EXTENSIONS = listOf(".woff", ".woff2", ".ttf", ".otf", ".eot")
 private val MEDIA_EXTENSIONS = listOf(".mp4", ".webm", ".mp3", ".ogg", ".m4a", ".m3u8", ".ts")
 
 /**
- * Configures the main browser WebView: JavaScript + DOM storage on, mixed
- * content blocked, and every http(s) request checked against the Rust
+ * Holds the live browser WebView so the page survives moving between the
+ * spaces overview and the browser, and drives its navigation from Compose.
+ */
+class BrowserController {
+    private var webView: WebView? = null
+    var pendingUrl: String? = null
+        private set
+
+    fun attach(view: WebView) {
+        if (webView !== view) webView = view
+    }
+
+    val current: WebView? get() = webView
+
+    /** Loads [url] now or as soon as the WebView is created. */
+    fun open(url: String) {
+        val view = webView
+        if (view != null) view.loadUrl(url) else pendingUrl = url
+    }
+
+    /** Called by the WebView factory after creating a fresh view. */
+    fun consumePendingUrl(): String? {
+        val url = pendingUrl
+        pendingUrl = null
+        return url
+    }
+
+    fun goBack() {
+        webView?.goBack()
+    }
+
+    fun goForward() {
+        webView?.goForward()
+    }
+
+    fun reload() {
+        webView?.reload()
+    }
+
+    fun stop() {
+        webView?.stopLoading()
+    }
+
+    fun canGoBack(): Boolean = webView?.canGoBack() == true
+    fun canGoForward(): Boolean = webView?.canGoForward() == true
+    fun url(): String = webView?.url.orEmpty()
+    fun title(): String = webView?.title.orEmpty()
+}
+
+/** Compose-observable browser chrome state fed by the WebView callbacks. */
+class BrowserChromeState {
+    var url by mutableStateOf("")
+    var title by mutableStateOf("")
+    var canGoBack by mutableStateOf(false)
+    var canGoForward by mutableStateOf(false)
+    var loading by mutableStateOf(false)
+    var editing by mutableStateOf(false)
+    var editText by mutableStateOf("")
+
+    val hasPage: Boolean get() = url.startsWith("http://") || url.startsWith("https://")
+}
+
+/**
+ * Creates and configures the browser WebView: JavaScript + DOM storage on,
+ * mixed content blocked, and every http(s) request checked against the Rust
  * ad-block engine (`TaraEngine.shouldBlockUrl`).
+ *
+ * Must be called from inside an `AndroidView` factory (creating the view there
+ * keeps Compose's interop layout correct on all OEM WebView builds).
  */
 @SuppressLint("SetJavaScriptEnabled")
 fun createBrowserWebView(
     context: Context,
     viewModel: TaraViewModel,
-    onAddressChanged: (String) -> Unit,
-    onTitleChanged: (String, String?) -> Unit,
-    onCanGoBackChanged: (Boolean) -> Unit,
+    chrome: BrowserChromeState,
 ): WebView {
     val webView = WebView(context)
+    webView.layoutParams = ViewGroup.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT,
+    )
     with(webView.settings) {
         javaScriptEnabled = true
         domStorageEnabled = true
@@ -71,24 +152,31 @@ fun createBrowserWebView(
 
         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             super.onPageStarted(view, url, favicon)
-            if (url != null && url.startsWith("http")) onAddressChanged(url)
-            onCanGoBackChanged(view?.canGoBack() == true)
+            if (url != null && url.startsWith("http")) {
+                chrome.url = url
+                chrome.loading = true
+                if (!chrome.editing) chrome.editText = url
+            }
+            chrome.canGoBack = view?.canGoBack() == true
+            chrome.canGoForward = view?.canGoForward() == true
         }
 
         override fun onPageFinished(view: WebView?, url: String?) {
             super.onPageFinished(view, url)
             if (url != null && url.startsWith("http")) {
-                onAddressChanged(url)
-                val title = view?.title
-                onTitleChanged(url, title)
-                viewModel.recordPage(url, title)
+                chrome.url = url
+                chrome.title = view?.title.orEmpty()
+                viewModel.recordPage(url, view?.title)
             }
-            onCanGoBackChanged(view?.canGoBack() == true)
+            chrome.loading = false
+            chrome.canGoBack = view?.canGoBack() == true
+            chrome.canGoForward = view?.canGoForward() == true
         }
 
         override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
             super.doUpdateVisitedHistory(view, url, isReload)
-            onCanGoBackChanged(view?.canGoBack() == true)
+            chrome.canGoBack = view?.canGoBack() == true
+            chrome.canGoForward = view?.canGoForward() == true
         }
 
         override fun shouldInterceptRequest(
@@ -115,7 +203,9 @@ fun createBrowserWebView(
         override fun onReceivedTitle(view: WebView?, title: String?) {
             super.onReceivedTitle(view, title)
             val url = view?.url ?: return
-            if (url.startsWith("http")) onTitleChanged(url, title)
+            if (url.startsWith("http")) {
+                chrome.title = title.orEmpty()
+            }
         }
     }
     return webView
@@ -154,6 +244,16 @@ fun normalizeUrlInput(raw: String): String? {
     return "https://duckduckgo.com/?q=" + Uri.encode(text)
 }
 
+/** Short host label shown in the browser address capsule. */
+fun displayHost(url: String): String {
+    if (url.isBlank()) return ""
+    return runCatching {
+        val parsed = Uri.parse(url)
+        val host = parsed.host.orEmpty().removePrefix("www.")
+        if (host.isNotEmpty()) host else url
+    }.getOrDefault(url)
+}
+
 /**
  * In-app WebView for the Mozilla Account OAuth flow. It loads the
  * authorization URL built by Rust and intercepts the redirect to Tara's
@@ -167,6 +267,7 @@ fun FirefoxLoginDialog(
     onRedirect: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val colors = zen
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -174,62 +275,92 @@ fun FirefoxLoginDialog(
             dismissOnClickOutside = false,
         ),
     ) {
-        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(modifier = Modifier.fillMaxSize()) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = colors.sheet,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding(),
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    ZenMark(size = 28.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Icon(
+                        imageVector = Icons.Outlined.Lock,
+                        contentDescription = null,
+                        tint = colors.ink60,
+                        modifier = Modifier.width(14.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
                     Text(
                         text = "Sign in with Firefox",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(start = 8.dp),
+                        style = ZenType.tabTitle,
+                        color = colors.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                    TextButton(onClick = onDismiss) {
+                        Text("Cancel", color = colors.ink60, fontSize = 15.sp)
+                    }
                 }
                 if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.javaScriptCanOpenWindowsAutomatically = true
-                            webChromeClient = WebChromeClient()
-                            webViewClient = object : WebViewClient() {
-                                private fun intercept(target: String?): Boolean {
-                                    if (target != null && target.startsWith(FXA_SUCCESS_PREFIX)) {
-                                        onRedirect(target)
-                                        return true
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .background(colors.sheet),
+                ) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                )
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.javaScriptCanOpenWindowsAutomatically = true
+                                webChromeClient = WebChromeClient()
+                                webViewClient = object : WebViewClient() {
+                                    private fun intercept(target: String?): Boolean {
+                                        if (target != null && target.startsWith(FXA_SUCCESS_PREFIX)) {
+                                            onRedirect(target)
+                                            return true
+                                        }
+                                        return false
                                     }
-                                    return false
-                                }
 
-                                override fun shouldOverrideUrlLoading(
-                                    view: WebView?,
-                                    request: WebResourceRequest?,
-                                ): Boolean {
-                                    val target = request?.url?.toString()
-                                    if (intercept(target)) return true
-                                    return super.shouldOverrideUrlLoading(view, request)
-                                }
+                                    override fun shouldOverrideUrlLoading(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                    ): Boolean {
+                                        val target = request?.url?.toString()
+                                        if (intercept(target)) return true
+                                        return super.shouldOverrideUrlLoading(view, request)
+                                    }
 
-                                override fun onPageStarted(view: WebView?, target: String?, favicon: Bitmap?) {
-                                    if (intercept(target)) {
-                                        view?.stopLoading()
-                                    } else {
-                                        super.onPageStarted(view, target, favicon)
+                                    override fun onPageStarted(view: WebView?, target: String?, favicon: Bitmap?) {
+                                        if (intercept(target)) {
+                                            view?.stopLoading()
+                                        } else {
+                                            super.onPageStarted(view, target, favicon)
+                                        }
                                     }
                                 }
+                                loadUrl(url)
                             }
-                            loadUrl(url)
-                        }
-                    },
-                )
+                        },
+                    )
+                }
             }
         }
     }

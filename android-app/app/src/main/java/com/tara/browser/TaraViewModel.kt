@@ -18,6 +18,7 @@ import uniffi.tara_core.TaraException
 import uniffi.tara_core.ZenSpace
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Thin Kotlin state holder around the Rust `TaraEngine`.
@@ -52,6 +53,9 @@ class TaraViewModel(app: Application) : AndroidViewModel(app) {
     private val _loginUrl = MutableStateFlow<String?>(null)
     val loginUrl: StateFlow<String?> = _loginUrl.asStateFlow()
 
+    /** Fast path for the WebView request interceptor: no filters, no FFI hop. */
+    private val hasAdblockFilters = AtomicBoolean(false)
+
     init {
         refresh()
     }
@@ -79,6 +83,14 @@ class TaraViewModel(app: Application) : AndroidViewModel(app) {
         _tabs.value = snapshot.tabs
         _syncStatus.value = snapshot.status
         _adblockCount.value = snapshot.adblockCount
+        hasAdblockFilters.set(snapshot.adblockCount > 0u)
+    }
+
+    /** Refreshes only the tab list so background page bookkeeping never
+     *  recomposes the screens that depend on sync/spaces/ad-block state. */
+    private suspend fun reloadTabsOnly() {
+        val fresh = withContext(Dispatchers.IO) { engine.listTabs() }
+        _tabs.value = fresh
     }
 
     private data class EngineSnapshot(
@@ -200,7 +212,7 @@ class TaraViewModel(app: Application) : AndroidViewModel(app) {
                     engine.saveTabToSpace(url, title, spaceId, null, kind)
                 }
             }.onSuccess { outcome: AddTabOutcome ->
-                runCatching { reloadFromEngine() }
+                runCatching { reloadTabsOnly() }
                 val target = spaceName.ifBlank { "space" }
                 tell(
                     when {
@@ -214,7 +226,7 @@ class TaraViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 )
             }.onFailure {
-                runCatching { reloadFromEngine() }
+                runCatching { reloadTabsOnly() }
                 tell(friendly(it))
             }
             _busy.value = false
@@ -261,7 +273,7 @@ class TaraViewModel(app: Application) : AndroidViewModel(app) {
                     if (tab != null) engine.upsertTab(tab)
                 }
             }.onSuccess {
-                runCatching { reloadFromEngine() }
+                runCatching { reloadTabsOnly() }
             }
         }
     }
@@ -271,7 +283,7 @@ class TaraViewModel(app: Application) : AndroidViewModel(app) {
             runCatching {
                 withContext(Dispatchers.IO) { engine.deleteTab(id) }
             }.onSuccess {
-                reloadFromEngine()
+                reloadTabsOnly()
             }.onFailure { tell(friendly(it)) }
         }
     }
@@ -292,6 +304,7 @@ class TaraViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }.onSuccess { count ->
                 _adblockCount.value = count
+                hasAdblockFilters.set(count > 0u)
                 tell("Filter list added — $count list(s) active")
             }.onFailure { tell(friendly(it)) }
             _busy.value = false
@@ -307,16 +320,19 @@ class TaraViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }.onSuccess { count ->
                 _adblockCount.value = count
+                hasAdblockFilters.set(count > 0u)
                 tell("Ad-block filters cleared")
             }.onFailure { tell(friendly(it)) }
         }
     }
 
     /** Called synchronously from `WebViewClient.shouldInterceptRequest`. */
-    fun shouldBlockUrl(url: String, sourceUrl: String, resourceType: String): Boolean =
-        try {
+    fun shouldBlockUrl(url: String, sourceUrl: String, resourceType: String): Boolean {
+        if (!hasAdblockFilters.get()) return false
+        return try {
             engine.shouldBlockUrl(url, sourceUrl, resourceType)
         } catch (_: Exception) {
             false
         }
+    }
 }

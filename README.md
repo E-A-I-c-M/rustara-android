@@ -21,10 +21,12 @@ tara-android/
 │       ├── sync/          # FxA auth, BSO crypto, Hawk, StorageClient, Zen mapper
 │       └── bin/uniffi-bindgen.rs
 ├── android-app/           # Kotlin + Jetpack Compose shell (UI only)
-│   └── app/src/main/java/com/tara/browser/
-│       ├── MainActivity.kt
-│       ├── TaraViewModel.kt   # calls TaraEngine off the main thread
-│       └── ui/                # Compose screens + WebView host
+│   └── app/src/main/
+│       ├── java/com/tara/browser/
+│       │   ├── MainActivity.kt
+│       │   ├── TaraViewModel.kt   # calls TaraEngine off the main thread
+│       │   └── ui/                # Compose screens, sheets, WebView host, theme
+│       └── res/font/              # Maple Mono NF (Regular/Medium/SemiBold/Bold)
 ├── STATUS.md              # Phase progress + environment notes + sync schema notes
 └── AGENTS.md              # Engineering guardrails
 ```
@@ -47,10 +49,13 @@ tara-android/
   of tabs into a Space, and publishing of open mobile tabs to Firefox's `tabs`
   collection — all behind `TaraEngine` (`beginFxaLogin`, `completeFxaLogin`,
   `fxaLogout`, `syncNow`, `saveTabToSpace`).
-- **Phase 4 — Compose shell:** `android-app/` with a WebView browser (requests
-  checked against the Rust ad-blocker), Zen Spaces overview, space tab lists,
-  Save-to-Space dialog (pinned / normal), FxA sign-in WebView, sync status and
-  ad-block filter management.
+- **Phase 4 — Compose shell:** `android-app/` whose UI follows the official
+  Tara Browser design (Nebelwald fog, pages card deck + floating dock, Spaces
+  pager with Essentials grid and icon switcher, bottom capsule browser chrome,
+  Settings/Archive bottom sheets), with a WebView browser whose requests are
+  checked against the Rust ad-blocker, Save-to-Space dialog (pinned / normal),
+  FxA sign-in WebView, sync status and ad-block filter management. Typed in
+  Maple Mono NF; R8-minified release build available.
 
 See [`STATUS.md`](STATUS.md) for test counts and remaining follow-ups.
 
@@ -95,6 +100,10 @@ echo "sdk.dir=$ANDROID_HOME" > android-app/local.properties
 ./build-rust.sh
 cd android-app && ./gradlew assembleDebug
 # → app/build/outputs/apk/debug/app-debug.apk
+
+# Optimized build (R8 + resource shrinking, signed with the debug key for sideloading)
+./gradlew assembleRelease
+# → app/build/outputs/apk/release/app-release.apk
 ```
 
 ## Architecture rules

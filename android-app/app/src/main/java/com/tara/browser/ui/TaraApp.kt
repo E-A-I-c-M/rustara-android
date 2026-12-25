@@ -1,7 +1,5 @@
 package com.tara.browser.ui
 
-import android.view.ViewGroup
-import android.webkit.WebView
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -10,39 +8,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -53,685 +31,224 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import com.tara.browser.TaraViewModel
 import uniffi.tara_core.SaveKind
-import uniffi.tara_core.SyncStatus
-import uniffi.tara_core.TabItem
 import uniffi.tara_core.ZenSpace
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
-private enum class Section(val title: String, val glyph: String) {
-    Browser("Tara Browser", "🌐"),
-    Spaces("Zen Spaces", "🗂️"),
-    Tabs("Tabs", "📑"),
-    Sync("Sync & Settings", "🔄"),
-}
+private enum class Screen { Overview, Spaces, Browser }
 
-@OptIn(ExperimentalMaterial3Api::class)
+private enum class Sheet { Settings, Archive }
+
 @Composable
 fun TaraApp(viewModel: TaraViewModel) {
-    val spaces by viewModel.spaces.collectAsState()
-    val tabs by viewModel.tabs.collectAsState()
-    val status by viewModel.syncStatus.collectAsState()
-    val adblockCount by viewModel.adblockCount.collectAsState()
-    val busy by viewModel.busy.collectAsState()
-    val message by viewModel.message.collectAsState()
-    val loginUrl by viewModel.loginUrl.collectAsState()
+    ZenTheme {
+        val spaces by viewModel.spaces.collectAsState()
+        val tabs by viewModel.tabs.collectAsState()
+        val status by viewModel.syncStatus.collectAsState()
+        val adblockCount by viewModel.adblockCount.collectAsState()
+        val busy by viewModel.busy.collectAsState()
+        val message by viewModel.message.collectAsState()
+        val loginUrl by viewModel.loginUrl.collectAsState()
 
-    var section by rememberSaveable { mutableStateOf(Section.Browser) }
-    var selectedSpaceId by rememberSaveable { mutableStateOf<String?>(null) }
-    var addressText by rememberSaveable { mutableStateOf("") }
-    var pageTitle by remember { mutableStateOf("") }
-    var canGoBack by remember { mutableStateOf(false) }
-    var showSaveDialog by remember { mutableStateOf(false) }
+        var screen by rememberSaveable { mutableStateOf(Screen.Overview) }
+        var returnScreen by remember { mutableStateOf(Screen.Overview) }
+        var selectedSpaceId by rememberSaveable { mutableStateOf<String?>(null) }
+        var sheet by remember { mutableStateOf<Sheet?>(null) }
+        var showSaveDialog by remember { mutableStateOf(false) }
+        val chrome = remember { BrowserChromeState() }
+        val controller = remember { BrowserController() }
+        val snackbarHostState = remember { SnackbarHostState() }
+        val colors = zen
 
-    val context = LocalContext.current
-    val webView: WebView = remember {
-        createBrowserWebView(
-            context = context,
-            viewModel = viewModel,
-            onAddressChanged = { url -> addressText = url },
-            onTitleChanged = { url, title ->
-                if (section == Section.Browser) addressText = url
-                pageTitle = title.orEmpty()
-            },
-            onCanGoBackChanged = { back -> canGoBack = back },
-        )
-    }
-
-    val snackbarHostState = remember { SnackbarHostState() }
-    LaunchedEffect(message) {
-        val text = message
-        if (text != null) {
-            snackbarHostState.showSnackbar(text)
-            viewModel.dismissMessage()
+        val localRegular = remember(tabs) {
+            tabs.filter { it.spaceId.isEmpty() && !it.isEssential && !it.isPinned }
+                .sortedByDescending { it.lastAccessed }
         }
-    }
 
-    val currentUrl: String = webView.url?.takeIf { it.startsWith("http") }
-        ?: addressText.takeIf { it.startsWith("http") }
-        ?: ""
-
-    val openInBrowser: (String) -> Unit = { url ->
-        addressText = url
-        webView.loadUrl(url)
-        section = Section.Browser
-    }
-
-    BackHandler(enabled = section == Section.Browser && canGoBack) { webView.goBack() }
-    BackHandler(enabled = section != Section.Browser) { section = Section.Browser }
-
-    Scaffold(
-        topBar = {
-            CenterAlignedTopAppBar(
-                title = { Text(section.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                actions = {
-                    if (busy) {
-                        CircularProgressIndicator(
-                            modifier = Modifier
-                                .padding(end = 12.dp)
-                                .size(20.dp),
-                            strokeWidth = 2.dp,
-                        )
-                    }
-                    if (section == Section.Browser && addressText.startsWith("http")) {
-                        TextButton(
-                            onClick = { showSaveDialog = true },
-                            enabled = !busy,
-                        ) { Text("Save") }
-                    }
-                },
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ),
-            )
-        },
-        bottomBar = {
-            NavigationBar {
-                Section.entries.forEach { item ->
-                    NavigationBarItem(
-                        selected = section == item,
-                        onClick = { section = item },
-                        icon = { Text(item.glyph, fontSize = 18.sp) },
-                        label = { Text(item.name) },
-                    )
-                }
+        LaunchedEffect(message) {
+            val text = message
+            if (text != null) {
+                snackbarHostState.showSnackbar(text)
+                viewModel.dismissMessage()
             }
-        },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { padding ->
+        }
+
+        // Remembered callbacks keep every screen skippable: flow updates (tab
+        // bookkeeping, busy toggles, snackbars) no longer recompose the WebView
+        // screen or the overview deck with fresh lambda instances.
+        val openInBrowser = remember<(String, Screen) -> Unit> {
+            { url, from ->
+                chrome.editing = false
+                chrome.title = ""
+                chrome.url = url
+                controller.open(url)
+                returnScreen = from
+                screen = Screen.Browser
+            }
+        }
+        val openNewPage = remember<(Screen) -> Unit> {
+            { from ->
+                chrome.editing = true
+                chrome.editText = ""
+                chrome.url = ""
+                chrome.title = ""
+                chrome.loading = false
+                chrome.canGoBack = false
+                chrome.canGoForward = false
+                controller.open("about:blank")
+                returnScreen = from
+                screen = Screen.Browser
+            }
+        }
+
+        val onOpenUrlFromOverview = remember { { url: String -> openInBrowser(url, Screen.Overview) } }
+        val onOpenUrlFromSpaces = remember { { url: String -> openInBrowser(url, Screen.Spaces) } }
+        val onCloseRegular = remember { { id: String -> viewModel.closeRegularTab(id) } }
+        val onNewPageFromOverview = remember { { openNewPage(Screen.Overview) } }
+        val onNewPageFromSpaces = remember { { openNewPage(Screen.Spaces) } }
+        val onNewPageInBrowser = remember { { openNewPage(returnScreen) } }
+        val onOpenSpaces = remember { { screen = Screen.Spaces } }
+        val onOpenOverview = remember { { screen = Screen.Overview } }
+        val onOpenSettings = remember { { sheet = Sheet.Settings } }
+        val onOpenArchive = remember { { sheet = Sheet.Archive } }
+        val onSaveTab = remember { { showSaveDialog = true } }
+        val onSelectSpace = remember { { id: String? -> selectedSpaceId = id } }
+        val onSignIn = remember { { viewModel.beginLogin() } }
+        val onSyncNow = remember { { viewModel.syncNow() } }
+        val onSignOut = remember { { viewModel.logout() } }
+        val onAddFilters = remember { { text: String -> viewModel.addAdblockFilters(text) } }
+        val onClearFilters = remember { { viewModel.clearAdblockFilters() } }
+        val onDismissSheet = remember { { sheet = null } }
+        val onArchiveOpen = remember {
+            { url: String ->
+                sheet = null
+                openInBrowser(url, Screen.Overview)
+            }
+        }
+        val onRedirectLogin = remember { { redirect: String -> viewModel.completeLogin(redirect) } }
+        val onDismissLogin = remember { { viewModel.cancelLogin() } }
+        val onDismissSave = remember { { showSaveDialog = false } }
+
+        BackHandler(enabled = screen == Screen.Browser) {
+            when {
+                chrome.editing -> {
+                    chrome.editing = false
+                    if (!chrome.hasPage) screen = returnScreen
+                }
+                controller.canGoBack() -> controller.goBack()
+                else -> screen = returnScreen
+            }
+        }
+        BackHandler(enabled = screen == Screen.Spaces) {
+            screen = Screen.Overview
+        }
+        BackHandler(enabled = sheet != null) {
+            sheet = null
+        }
+
         Box(
             modifier = Modifier
-                .padding(padding)
-                .fillMaxSize(),
+                .fillMaxSize()
+                .background(colors.background),
         ) {
-            when (section) {
-                Section.Browser -> BrowserSection(
-                    webView = webView,
-                    addressText = addressText,
-                    pageTitle = pageTitle,
-                    canGoBack = canGoBack,
-                    onAddressChange = { addressText = it },
-                    onBack = { webView.goBack() },
-                    onGo = {
-                        normalizeUrlInput(addressText)?.let { target ->
-                            addressText = target
-                            webView.loadUrl(target)
-                        }
-                    },
+            when (screen) {
+                Screen.Overview -> OverviewScreen(
+                    localTabs = localRegular,
+                    spaceCount = spaces.size,
+                    signedIn = status?.isLoggedIn == true,
+                    onOpenUrl = onOpenUrlFromOverview,
+                    onCloseLocalTab = onCloseRegular,
+                    onNewPage = onNewPageFromOverview,
+                    onOpenSpaces = onOpenSpaces,
+                    onOpenSettings = onOpenSettings,
+                    onOpenArchive = onOpenArchive,
                 )
 
-                Section.Spaces -> SpacesSection(
+                Screen.Spaces -> SpacesScreen(
                     spaces = spaces,
                     tabs = tabs,
-                    onOpenSpace = { space ->
-                        selectedSpaceId = space.id
-                        section = Section.Tabs
-                    },
-                    onOpenUrl = openInBrowser,
-                )
-
-                Section.Tabs -> TabsSection(
-                    spaces = spaces,
-                    tabs = tabs,
-                    selectedSpaceId = selectedSpaceId,
-                    onSelectSpace = { selectedSpaceId = it },
-                    onOpenUrl = openInBrowser,
-                    onCloseRegular = { id -> viewModel.closeRegularTab(id) },
-                )
-
-                Section.Sync -> SyncSection(
-                    status = status,
-                    adblockCount = adblockCount,
                     busy = busy,
-                    onSignIn = { viewModel.beginLogin() },
-                    onSignOut = { viewModel.logout() },
-                    onSyncNow = { viewModel.syncNow() },
-                    onAddFilters = { text -> viewModel.addAdblockFilters(text) },
-                    onClearFilters = { viewModel.clearAdblockFilters() },
+                    selectedSpaceId = selectedSpaceId,
+                    onSelectSpace = onSelectSpace,
+                    onOpenUrl = onOpenUrlFromSpaces,
+                    onCloseRegular = onCloseRegular,
+                    onOpenOverview = onOpenOverview,
+                    onNewPage = onNewPageFromSpaces,
+                    onSignIn = onSignIn,
+                    onSyncNow = onSyncNow,
+                )
+
+                Screen.Browser -> BrowserScreen(
+                    viewModel = viewModel,
+                    chrome = chrome,
+                    controller = controller,
+                    onOpenOverview = onOpenOverview,
+                    onNewPage = onNewPageInBrowser,
+                    onSave = onSaveTab,
                 )
             }
-        }
-    }
 
-    if (showSaveDialog) {
-        SaveTabDialog(
-            spaces = spaces,
-            initialSpaceId = selectedSpaceId,
-            busy = busy,
-            onDismiss = { showSaveDialog = false },
-            onSave = { space, kind ->
-                showSaveDialog = false
-                selectedSpaceId = space.id
-                val url = currentUrl
-                if (url.isNotEmpty()) {
-                    viewModel.saveTabToSpace(
-                        url = url,
-                        title = pageTitle.ifBlank { url },
-                        spaceId = space.id,
-                        spaceName = space.name,
-                        kind = kind,
+            val activeSheet = sheet
+            if (activeSheet != null) {
+                when (activeSheet) {
+                    Sheet.Settings -> SettingsSheet(
+                        status = status,
+                        adblockCount = adblockCount,
+                        busy = busy,
+                        onDismiss = onDismissSheet,
+                        onSignIn = onSignIn,
+                        onSignOut = onSignOut,
+                        onSyncNow = onSyncNow,
+                        onAddFilters = onAddFilters,
+                        onClearFilters = onClearFilters,
+                    )
+
+                    Sheet.Archive -> ArchiveSheet(
+                        localTabs = localRegular,
+                        onOpenUrl = onArchiveOpen,
+                        onCloseTab = onCloseRegular,
+                        onDismiss = onDismissSheet,
                     )
                 }
-            },
-        )
-    }
-
-    val pendingLoginUrl = loginUrl
-    if (pendingLoginUrl != null) {
-        FirefoxLoginDialog(
-            url = pendingLoginUrl,
-            busy = busy,
-            onRedirect = { redirect -> viewModel.completeLogin(redirect) },
-            onDismiss = { viewModel.cancelLogin() },
-        )
-    }
-}
-
-// ------------------------------------------------------------------ Browser
-
-@Composable
-private fun BrowserSection(
-    webView: WebView,
-    addressText: String,
-    pageTitle: String,
-    canGoBack: Boolean,
-    onAddressChange: (String) -> Unit,
-    onBack: () -> Unit,
-    onGo: () -> Unit,
-) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (canGoBack) {
-                TextButton(onClick = onBack) { Text("◀") }
             }
-            OutlinedTextField(
-                value = addressText,
-                onValueChange = onAddressChange,
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-                shape = RoundedCornerShape(24.dp),
-                placeholder = { Text("Search or enter address") },
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Uri,
-                    imeAction = ImeAction.Go,
-                ),
-                keyboardActions = KeyboardActions(onGo = { onGo() }),
-            )
-            TextButton(onClick = onGo) { Text("Go") }
-        }
-        if (pageTitle.isNotBlank()) {
-            Text(
-                text = pageTitle,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 96.dp),
             )
         }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .background(Color.White),
-        ) {
-            AndroidView(
-                factory = { webView },
-                modifier = Modifier.fillMaxSize(),
-                onRelease = { view -> (view.parent as? ViewGroup)?.removeView(view) },
+
+        if (showSaveDialog) {
+            SaveTabDialog(
+                spaces = spaces,
+                title = chrome.title,
+                url = chrome.url.ifBlank { controller.url() },
+                busy = busy,
+                onDismiss = onDismissSave,
+                onSave = { space, kind ->
+                    showSaveDialog = false
+                    val url = controller.url().takeIf { it.startsWith("http") } ?: chrome.url
+                    val title = chrome.title.ifBlank { displayHost(url).ifBlank { url } }
+                    viewModel.saveTabToSpace(url, title, space.id, space.name, kind)
+                },
             )
         }
-    }
-}
 
-// ------------------------------------------------------------------- Spaces
-
-@Composable
-private fun SpacesSection(
-    spaces: List<ZenSpace>,
-    tabs: List<TabItem>,
-    onOpenSpace: (ZenSpace) -> Unit,
-    onOpenUrl: (String) -> Unit,
-) {
-    val essentials = tabs.filter { it.isEssential }
-    val orderedSpaces = spaces.sortedWith(compareBy({ it.position }, { it.name.lowercase() }))
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp),
-    ) {
-        if (essentials.isNotEmpty()) {
-            item {
-                Text(
-                    text = "Essentials",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                )
-            }
-            item {
-                LazyRow(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(essentials, key = { it.id }) { tab ->
-                        AssistChip(
-                            onClick = { onOpenUrl(tab.url) },
-                            label = {
-                                Text(
-                                    text = tab.title.ifBlank { tab.url },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                        )
-                    }
-                }
-            }
-            item { Spacer(Modifier.height(8.dp)) }
-        }
-
-        if (orderedSpaces.isEmpty()) {
-            item {
-                EmptyHint(
-                    "No Zen Spaces yet.\n\nOpen the Sync tab, sign in with Firefox and " +
-                        "tap \"Sync now\" to pull your Spaces, Essentials and pinned tabs " +
-                        "from Zen Browser."
-                )
-            }
-        } else {
-            items(orderedSpaces, key = { it.id }) { space ->
-                val spaceTabs = tabs.filter { it.spaceId == space.id && !it.isEssential }
-                val pinned = spaceTabs.count { it.isPinned }
-                val normal = spaceTabs.count { !it.isPinned }
-                SpaceCard(
-                    space = space,
-                    pinnedCount = pinned,
-                    normalCount = normal,
-                    onClick = { onOpenSpace(space) },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SpaceCard(
-    space: ZenSpace,
-    pinnedCount: Int,
-    normalCount: Int,
-    onClick: () -> Unit,
-) {
-    val fallback = MaterialTheme.colorScheme.primary
-    val accent = parseColorOrNull(space.themeColors.firstOrNull()) ?: fallback
-    Card(
-        onClick = onClick,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 5.dp),
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(14.dp)
-                        .clip(CircleShape)
-                        .background(accent),
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = space.name.ifBlank { "Unnamed space" },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (space.isDefault) {
-                    Text(
-                        text = "Default",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "$pinnedCount pinned · $normalCount normal",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        val pendingLoginUrl = loginUrl
+        if (pendingLoginUrl != null) {
+            FirefoxLoginDialog(
+                url = pendingLoginUrl,
+                busy = busy,
+                onRedirect = onRedirectLogin,
+                onDismiss = onDismissLogin,
             )
-            val swatches = space.themeColors.take(8).mapNotNull { parseColorOrNull(it) }
-            if (swatches.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    swatches.forEach { color ->
-                        Box(
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(color),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-// --------------------------------------------------------------------- Tabs
-
-@Composable
-private fun TabsSection(
-    spaces: List<ZenSpace>,
-    tabs: List<TabItem>,
-    selectedSpaceId: String?,
-    onSelectSpace: (String) -> Unit,
-    onOpenUrl: (String) -> Unit,
-    onCloseRegular: (String) -> Unit,
-) {
-    val orderedSpaces = spaces.sortedWith(compareBy({ it.position }, { it.name.lowercase() }))
-    val activeSpace = orderedSpaces.firstOrNull { it.id == selectedSpaceId } ?: orderedSpaces.firstOrNull()
-    val essentials = tabs.filter { it.isEssential }
-    val regular = tabs
-        .filter { it.spaceId.isEmpty() && !it.isEssential && !it.isPinned }
-        .sortedBy { it.position }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp),
-    ) {
-        item {
-            SectionHeader("Spaces")
-            if (orderedSpaces.isEmpty()) {
-                EmptyHint("No Spaces yet — sync from the Sync tab first.")
-            } else {
-                LazyRow(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(orderedSpaces, key = { it.id }) { space ->
-                        FilterChip(
-                            selected = activeSpace?.id == space.id,
-                            onClick = { onSelectSpace(space.id) },
-                            label = { Text(space.name.ifBlank { "Unnamed" }) },
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-        }
-
-        if (essentials.isNotEmpty()) {
-            item {
-                SectionHeader("Essentials (${essentials.size})")
-                LazyRow(
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(essentials, key = { it.id }) { tab ->
-                        AssistChip(
-                            onClick = { onOpenUrl(tab.url) },
-                            label = {
-                                Text(
-                                    text = tab.title.ifBlank { tab.url },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                        )
-                    }
-                }
-            }
-        }
-
-        if (activeSpace != null) {
-            val spaceTabs = tabs.filter { it.spaceId == activeSpace.id && !it.isEssential }
-            val pinned = spaceTabs.filter { it.isPinned }.sortedBy { it.position }
-            val normal = spaceTabs.filter { !it.isPinned }.sortedBy { it.position }
-
-            val heading = activeSpace.name.ifBlank { "Space" }
-            item { SectionHeader("$heading · Pinned (${pinned.size})") }
-            if (pinned.isEmpty()) {
-                item {
-                    EmptyHint("No pinned tabs here yet. Open a page in the Browser tab and tap Save.")
-                }
-            } else {
-                items(pinned, key = { it.id }) { tab ->
-                    TabRowItem(tab = tab, onOpen = { onOpenUrl(tab.url) })
-                }
-            }
-
-            item { SectionHeader("$heading · Normal tabs (${normal.size})") }
-            if (normal.isEmpty()) {
-                item {
-                    EmptyHint(
-                        "No normal tabs. They only sync when \"Include unpinned tabs\" " +
-                            "is enabled on the desktop."
-                    )
-                }
-            } else {
-                items(normal, key = { it.id }) { tab ->
-                    TabRowItem(tab = tab, onOpen = { onOpenUrl(tab.url) })
-                }
-            }
-        }
-
-        item {
-            val count = regular.size
-            SectionHeader("Open on this device ($count)")
-            if (count == 0) {
-                EmptyHint(
-                    "Pages you visit in the Browser tab show up here and are published " +
-                        "to Firefox Sync's tabs collection on the next sync."
-                )
-            }
-        }
-        items(regular, key = { it.id }) { tab ->
-            TabRowItem(
-                tab = tab,
-                onOpen = { onOpenUrl(tab.url) },
-                onClose = { onCloseRegular(tab.id) },
-            )
-        }
-        item { Spacer(Modifier.height(16.dp)) }
-    }
-}
-
-@Composable
-private fun TabRowItem(
-    tab: TabItem,
-    onOpen: () -> Unit,
-    onClose: (() -> Unit)? = null,
-) {
-    Card(
-        onClick = onOpen,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = tab.title.ifBlank { tab.url },
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = tab.url,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (onClose != null) {
-                TextButton(onClick = onClose) { Text("Close") }
-            }
-        }
-    }
-}
-
-// --------------------------------------------------------------------- Sync
-
-@Composable
-private fun SyncSection(
-    status: SyncStatus?,
-    adblockCount: UInt,
-    busy: Boolean,
-    onSignIn: () -> Unit,
-    onSignOut: () -> Unit,
-    onSyncNow: () -> Unit,
-    onAddFilters: (String) -> Unit,
-    onClearFilters: () -> Unit,
-) {
-    var filterText by remember { mutableStateOf("") }
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text("Mozilla Account", style = MaterialTheme.typography.titleMedium)
-                val current = status
-                if (current?.isLoggedIn == true) {
-                    Text(
-                        text = current.accountEmail?.takeIf { it.isNotBlank() } ?: "Signed in",
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Text(
-                        text = "Last synced: ${formatTimestamp(current.lastSyncedAt)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (!current.errorMessage.isNullOrBlank()) {
-                        Text(
-                            text = "Last sync failed: ${current.errorMessage}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onSyncNow, enabled = !busy) { Text("Sync now") }
-                        OutlinedButton(onClick = onSignOut, enabled = !busy) { Text("Sign out") }
-                    }
-                } else {
-                    Text(
-                        text = "Sign in with your Mozilla account to sync Zen Spaces, " +
-                            "Essentials, pinned tabs and open tabs with Firefox Sync.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Button(onClick = onSignIn, enabled = !busy) { Text("Sign in with Firefox") }
-                }
-            }
-        }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text("Ad blocking", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    text = "Filter lists loaded: $adblockCount",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                OutlinedTextField(
-                    value = filterText,
-                    onValueChange = { filterText = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Paste an Adblock / uBlock filter list") },
-                    minLines = 3,
-                    maxLines = 6,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = {
-                            onAddFilters(filterText)
-                            if (filterText.isNotBlank()) filterText = ""
-                        },
-                        enabled = !busy,
-                    ) { Text("Add list") }
-                    OutlinedButton(onClick = onClearFilters, enabled = !busy) {
-                        Text("Clear all")
-                    }
-                }
-                Text(
-                    text = "Requests made by the in-app browser are checked against these " +
-                        "lists in Rust before WebView loads them.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text("How sync works", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    text = "• Pull: Zen Spaces, Essentials, pinned and normal tabs from " +
-                        "the encrypted Firefox Sync \"spaces\" collection.\n" +
-                        "• Push: tabs saved with Save → a Space go to the matching Zen " +
-                        "Space. Normal tabs fall back to pinned when the desktop does " +
-                        "not support them.\n" +
-                        "• Open tabs on this device are published to the standard " +
-                        "Firefox \"tabs\" collection so they appear on your other devices.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
         }
     }
 }
@@ -739,44 +256,64 @@ private fun SyncSection(
 @Composable
 private fun SaveTabDialog(
     spaces: List<ZenSpace>,
-    initialSpaceId: String?,
+    title: String,
+    url: String,
     busy: Boolean,
     onDismiss: () -> Unit,
     onSave: (ZenSpace, SaveKind) -> Unit,
 ) {
-    val orderedSpaces = spaces.sortedWith(compareBy({ it.position }, { it.name.lowercase() }))
-    var chosenId by remember {
-        mutableStateOf(
-            orderedSpaces.firstOrNull { it.id == initialSpaceId }?.id
-                ?: orderedSpaces.firstOrNull()?.id,
-        )
-    }
+    val colors = zen
+    val ordered = spaces.sortedWith(compareBy({ it.position }, { it.name.lowercase() }))
+    var chosenId by remember { mutableStateOf(ordered.firstOrNull()?.id) }
     var kind by remember { mutableStateOf(SaveKind.PINNED) }
-    val chosen = orderedSpaces.firstOrNull { it.id == chosenId }
+    val chosen = ordered.firstOrNull { it.id == chosenId }
     val canSave = chosen != null && !busy
+    val chipColors = FilterChipDefaults.filterChipColors(
+        containerColor = colors.lift,
+        labelColor = colors.ink,
+        selectedContainerColor = colors.accent,
+        selectedLabelColor = colors.paper,
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Save to Space") },
+        containerColor = colors.sheet,
+        shape = RoundedCornerShape(24.dp),
+        title = {
+            Text(text = "Save to Space", style = ZenType.spaceTitle, color = colors.ink)
+        },
         text = {
-            if (orderedSpaces.isEmpty()) {
-                Text("No Zen Spaces are available yet. Sign in and sync from the Sync tab first.")
-            } else {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text("Kind", style = MaterialTheme.typography.labelLarge)
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = title.ifBlank { displayHost(url).ifBlank { url } },
+                    style = ZenType.body,
+                    color = colors.ink60,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (ordered.isEmpty()) {
+                    Text(
+                        text = "No Zen Spaces yet. Sign in with Firefox and sync first.",
+                        style = ZenType.body,
+                        color = colors.ink60,
+                    )
+                } else {
+                    Text("KIND", style = ZenType.deviceHeader, color = colors.ink45)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = kind == SaveKind.PINNED,
                             onClick = { kind = SaveKind.PINNED },
                             label = { Text("Pinned") },
+                            colors = chipColors,
                         )
                         FilterChip(
                             selected = kind == SaveKind.NORMAL,
                             onClick = { kind = SaveKind.NORMAL },
                             label = { Text("Normal") },
+                            colors = chipColors,
                         )
                     }
                     Text(
@@ -786,12 +323,14 @@ private fun SaveTabDialog(
                         } else {
                             "Pinned tabs always sync and stay visible in the Space."
                         },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = ZenType.body,
+                        color = colors.ink45,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
                     )
-                    Spacer(Modifier.height(4.dp))
-                    Text("Space", style = MaterialTheme.typography.labelLarge)
-                    orderedSpaces.forEach { space ->
+                    Spacer(Modifier.height(2.dp))
+                    Text("SPACE", style = ZenType.deviceHeader, color = colors.ink45)
+                    ordered.forEach { space ->
                         FilterChip(
                             selected = chosenId == space.id,
                             onClick = { chosenId = space.id },
@@ -802,6 +341,7 @@ private fun SaveTabDialog(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             },
+                            colors = chipColors,
                         )
                     }
                 }
@@ -811,43 +351,18 @@ private fun SaveTabDialog(
             TextButton(
                 onClick = { if (chosen != null) onSave(chosen, kind) },
                 enabled = canSave,
-            ) { Text("Save") }
+            ) {
+                Text(
+                    text = "Save",
+                    color = if (canSave) colors.ink else colors.ink35,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = colors.ink60)
+            }
         },
     )
-}
-
-// ------------------------------------------------------------------ helpers
-
-@Composable
-private fun SectionHeader(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
-    )
-}
-
-@Composable
-private fun EmptyHint(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-    )
-}
-
-private fun parseColorOrNull(hex: String?): Color? {
-    if (hex.isNullOrBlank()) return null
-    return runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrNull()
-}
-
-private fun formatTimestamp(seconds: Long?): String {
-    if (seconds == null || seconds <= 0L) return "never"
-    val format = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
-    return format.format(Date(seconds * 1000L))
 }

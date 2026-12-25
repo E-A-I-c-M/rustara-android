@@ -56,6 +56,16 @@
   - Save-to-Space dialog (top-bar "Save" in Browser): chooses Space + Pinned/Normal, reports fallback-to-pinned in the snackbar.
   - Verified: `./build-rust.sh` produced `libtara_core.so` (arm64-v8a, 12.3 MB); `cd android-app && ./gradlew --no-daemon assembleDebug` → **BUILD SUCCESSFUL**; `app-debug.apk` (23 MB) contains `lib/arm64-v8a/libtara_core.so`, JNA `libjnidispatch.so`, manifest `com.tara.browser` minSdk 26/targetSdk 35. No device/emulator was attached, so runtime on-device verification is still pending.
 
+## UI clone + performance pass (after Phase 4)
+- **Official Tara look:** reworked `android-app` to mirror the real Tara Browser (`../Tara-Browser`):
+  - **Pages overview (launch screen):** Nebelwald fog, top-right gear, glass card carousel for open local tabs with close, floating dock (`archive` · `+` capsule · `spaces`), Archive bottom sheet.
+  - **Spaces view:** horizontal `HorizontalPager` between Spaces, fixed 4-column (AUTOMATIC rule) Essentials grid, fixed Space header with synced Zen vector icons (copied `zen_*.xml` drawables + `ic_app_mark`/adaptive launcher icon from the reference), pinned/normal tab rows with `data:image/*` favicon decoding, left-edge browser-card pill, icon-only bottom Space switcher (0.35 opacity for unselected, leading pages glyph + rule), per-space theme-color radial backdrop.
+  - **Browser:** bottom capsule address bar (back/forward/lock+domain/reload) + dock (pages · `+` · save) matching official `MiniBrowserBar`; composer mode rides the keyboard.
+  - **Settings sheet:** bottom sheet with grab handle, large title, X, grouped rows (`Zen Sync` → account/sync controls, `Ad blocking`, `About`) and sub-pages.
+- **Performance:** LRU favicon cache (off-main decode, 72px cap, no coroutine on cache hit), `drawWithCache` Nebelwald, memoized tab groupings, stabilized Compose callbacks so only the tab flow refreshes after page loads, fast-path ad-block interceptor, neighbour page pre-composition. Added R8 + resource-shrunk **release** build signed with the debug key (`assembleRelease`, `proguard-rules.pro` keeps JNA/UniFFI). `gfxinfo` swipe test (6 vertical flings + 3 horizontal space swipes): debug ~26% janky frames → release 10% cold / **4.9% warm (90th pct 16 ms)**.
+- **Font:** bundled **Maple Mono NF** v7.9 (Regular/Medium/SemiBold/Bold in `res/font/`) as `MapleMonoNF`; all `ZenType` styles, Browser styles and the Material `Typography` use it. Release APK ~20 MB (fonts ~9.5 MB).
+- On-device: release APK installed on OPPO Reno 15f (CPH2801, Android 16, arm64-v8a); Spaces view, theme backdrop, Zen icons, favicons and Maple Mono NF verified by screenshots. `com.tara.browser` already had real synced data (6 Spaces, 89 tabs, 11 Essentials) from an earlier in-app sign-in, confirming the Phase 3 sync path end-to-end.
+
 ## Next
 - **On-device smoke test:** install `android-app/app/build/outputs/apk/debug/app-debug.apk` on an arm64 Android device/emulator (`adb install`), verify launch, browsing with ad-block, Firefox sign-in redirect interception, and a real sync against a Zen Firefox Account.
 - **Phase 5 / follow-ups:** full two-way Sync of local deletions/tombstones for Zen tabs, bookmark sync, background periodic sync (WorkManager), FxA token refresh on 401 already retried inside `with_storage_client`, release signing/ProGuard verification, launcher icon/branding.

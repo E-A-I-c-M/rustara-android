@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="window_background">#F8FAF9</color>
+    <color name="ic_launcher_background">#264540</color>
+    <color name="zen_icon_fill">#FF000000</color>
+</resources>
