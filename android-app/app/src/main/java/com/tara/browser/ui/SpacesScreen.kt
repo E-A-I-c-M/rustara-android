@@ -397,6 +397,10 @@ private fun EssentialsGrid(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         var tileIndex = 0
+        // Every row is a plain weighted Row: a full row splits the width into
+        // `columns` equal tiles, and a short final row (e.g. 3 of 4) stretches
+        // its tiles to fill the whole width instead of leaving a gap on the
+        // right — the official Essentials grid behavior.
         tabs.chunked(columns).forEach { rowTabs ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -411,9 +415,6 @@ private fun EssentialsGrid(
                         modifier = Modifier.weight(1f),
                         index = tileIndex++,
                     )
-                }
-                repeat(columns - rowTabs.size) {
-                    Spacer(Modifier.weight(1f))
                 }
             }
         }
