@@ -18,8 +18,13 @@ tara-android/
 │       ├── error.rs       # TaraError (uniffi::Error)
 │       ├── db.rs          # SQLite schema, migrations, CRUD, unit tests
 │       ├── adblock_engine.rs  # adblock::Engine wrapper + unit tests
+│       ├── sync/          # FxA auth, BSO crypto, Hawk, StorageClient, Zen mapper
 │       └── bin/uniffi-bindgen.rs
-├── android-app/           # Kotlin + Jetpack Compose shell (Phase 4)
+├── android-app/           # Kotlin + Jetpack Compose shell (UI only)
+│   └── app/src/main/java/com/tara/browser/
+│       ├── MainActivity.kt
+│       ├── TaraViewModel.kt   # calls TaraEngine off the main thread
+│       └── ui/                # Compose screens + WebView host
 ├── STATUS.md              # Phase progress + environment notes + sync schema notes
 └── AGENTS.md              # Engineering guardrails
 ```
@@ -34,9 +39,20 @@ tara-android/
   `adblock` engine wrapped in a thread-safe `AdblockEngine`;
   `TaraEngine.shouldBlockUrl(url, sourceUrl, resourceType)` and filter-list
   loading exported over UniFFI.
+- **Phase 3 — Mozilla FxA + Zen Sync:** authorization-code + PKCE login with
+  scoped-key (`keys_jwe`) decryption and token-server Hawk credentials;
+  encrypted Firefox Sync storage client (AES-256-CBC + HMAC-SHA256, collection
+  key bootstrap, consistent paginated reads, conditional batched writes);
+  Zen Spaces/Essentials/pinned/normal-tab pull into SQLite, conflict-safe save
+  of tabs into a Space, and publishing of open mobile tabs to Firefox's `tabs`
+  collection — all behind `TaraEngine` (`beginFxaLogin`, `completeFxaLogin`,
+  `fxaLogout`, `syncNow`, `saveTabToSpace`).
+- **Phase 4 — Compose shell:** `android-app/` with a WebView browser (requests
+  checked against the Rust ad-blocker), Zen Spaces overview, space tab lists,
+  Save-to-Space dialog (pinned / normal), FxA sign-in WebView, sync status and
+  ad-block filter management.
 
-Phases 3 (Mozilla FxA + Zen Sync) and 4 (Compose shell) are next — see
-[`STATUS.md`](STATUS.md).
+See [`STATUS.md`](STATUS.md) for test counts and remaining follow-ups.
 
 ## Building the Rust core
 
@@ -57,8 +73,28 @@ export CC_aarch64_linux_android=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/darwi
 export AR_aarch64_linux_android=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-ar
 cargo check --manifest-path tara-core/Cargo.toml --target aarch64-linux-android
 
-# Full build + Kotlin bindings (once android-app/ exists)
+# Full build + Kotlin bindings (arm64-v8a .so + generated uniffi/tara_core/tara_core.kt)
+export PATH="$HOME/.cargo/bin:$PATH"
 ./build-rust.sh
+```
+
+`build-rust.sh` writes the native library to
+`android-app/app/src/main/jniLibs/arm64-v8a/` and the generated UniFFI
+bindings to `android-app/app/src/main/java/uniffi/tara_core/`; both are
+generated and git-ignored.
+
+## Building the Android app
+
+Prerequisites: JDK 17, the Android SDK (`platforms;android-35`,
+`build-tools;35.0.0`), and `cargo-ndk` (`cargo install cargo-ndk`).
+
+```bash
+# Point Gradle at the Android SDK (or export ANDROID_HOME instead):
+echo "sdk.dir=$ANDROID_HOME" > android-app/local.properties
+
+./build-rust.sh
+cd android-app && ./gradlew assembleDebug
+# → app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ## Architecture rules

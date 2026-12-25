@@ -1,0 +1,322 @@
+package com.tara.browser
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.tara_core.AddTabOutcome
+import uniffi.tara_core.SaveKind
+import uniffi.tara_core.SyncStatus
+import uniffi.tara_core.TabItem
+import uniffi.tara_core.TaraEngine
+import uniffi.tara_core.TaraException
+import uniffi.tara_core.ZenSpace
+import java.io.File
+import java.util.UUID
+
+/**
+ * Thin Kotlin state holder around the Rust `TaraEngine`.
+ *
+ * All storage, ad-blocking, FxA auth and Firefox Sync logic lives in
+ * `tara-core`; this class only moves calls off the main thread and exposes
+ * observable state to Compose.
+ */
+class TaraViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val engine: TaraEngine = TaraEngine(File(app.filesDir, "tara.db").absolutePath)
+
+    private val _spaces = MutableStateFlow<List<ZenSpace>>(emptyList())
+    val spaces: StateFlow<List<ZenSpace>> = _spaces.asStateFlow()
+
+    private val _tabs = MutableStateFlow<List<TabItem>>(emptyList())
+    val tabs: StateFlow<List<TabItem>> = _tabs.asStateFlow()
+
+    private val _syncStatus = MutableStateFlow<SyncStatus?>(null)
+    val syncStatus: StateFlow<SyncStatus?> = _syncStatus.asStateFlow()
+
+    private val _adblockCount = MutableStateFlow(0u)
+    val adblockCount: StateFlow<UInt> = _adblockCount.asStateFlow()
+
+    private val _busy = MutableStateFlow(false)
+    val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
+
+    /** URL to load in the in-app Firefox sign-in WebView, or `null`. */
+    private val _loginUrl = MutableStateFlow<String?>(null)
+    val loginUrl: StateFlow<String?> = _loginUrl.asStateFlow()
+
+    init {
+        refresh()
+    }
+
+    // ------------------------------------------------------------- helpers
+
+    private fun tell(text: String) {
+        _message.value = text
+    }
+
+    fun dismissMessage() {
+        _message.value = null
+    }
+
+    private suspend fun reloadFromEngine() {
+        val snapshot = withContext(Dispatchers.IO) {
+            EngineSnapshot(
+                spaces = engine.listSpaces(),
+                tabs = engine.listTabs(),
+                status = engine.syncStatus(),
+                adblockCount = engine.adblockListCount(),
+            )
+        }
+        _spaces.value = snapshot.spaces
+        _tabs.value = snapshot.tabs
+        _syncStatus.value = snapshot.status
+        _adblockCount.value = snapshot.adblockCount
+    }
+
+    private data class EngineSnapshot(
+        val spaces: List<ZenSpace>,
+        val tabs: List<TabItem>,
+        val status: SyncStatus,
+        val adblockCount: UInt,
+    )
+
+    private fun friendly(t: Throwable): String = when (t) {
+        is TaraException.Auth -> "Mozilla account: ${t.v1}"
+        is TaraException.SessionInvalid ->
+            "Your Mozilla session expired (${t.v1}). Sign in again."
+        is TaraException.TotpRequired ->
+            "Mozilla account: two-step authentication is required."
+        is TaraException.Network -> "Network: ${t.v1}"
+        is TaraException.Crypto -> "Sync encryption: ${t.v1}"
+        is TaraException.InvalidInput -> t.v1
+        is TaraException.NotFound -> t.v1
+        is TaraException.Database -> "Database: ${t.v1}"
+        is TaraException.Internal -> t.v1
+        else -> t.message ?: t.javaClass.simpleName
+    }
+
+    // --------------------------------------------------------------- state
+
+    fun refresh() {
+        viewModelScope.launch {
+            runCatching { reloadFromEngine() }
+                .onFailure { tell(friendly(it)) }
+        }
+    }
+
+    // ------------------------------------------------------ Mozilla sign-in
+
+    fun beginLogin() {
+        viewModelScope.launch {
+            _busy.value = true
+            runCatching {
+                withContext(Dispatchers.IO) { engine.beginFxaLogin() }
+            }.onSuccess { url ->
+                _loginUrl.value = url
+            }.onFailure { tell(friendly(it)) }
+            _busy.value = false
+        }
+    }
+
+    fun cancelLogin() {
+        _loginUrl.value = null
+    }
+
+    /** Called once the sign-in WebView hits the OAuth success redirect URL. */
+    fun completeLogin(redirectUrl: String) {
+        viewModelScope.launch {
+            _busy.value = true
+            runCatching {
+                withContext(Dispatchers.IO) { engine.completeFxaLogin(redirectUrl) }
+            }.onSuccess { status ->
+                _loginUrl.value = null
+                reloadFromEngine()
+                tell("Signed in as ${status.accountEmail ?: "Mozilla account"}")
+            }.onFailure {
+                _loginUrl.value = null
+                tell(friendly(it))
+            }
+            _busy.value = false
+        }
+    }
+
+    fun logout() {
+        viewModelScope.launch {
+            _busy.value = true
+            runCatching {
+                withContext(Dispatchers.IO) { engine.fxaLogout() }
+            }.onSuccess {
+                reloadFromEngine()
+                tell("Signed out of Mozilla Account")
+            }.onFailure { tell(friendly(it)) }
+            _busy.value = false
+        }
+    }
+
+    // ----------------------------------------------------------------- sync
+
+    fun syncNow() {
+        viewModelScope.launch {
+            _busy.value = true
+            runCatching {
+                withContext(Dispatchers.IO) { engine.syncNow() }
+            }.onSuccess { summary ->
+                reloadFromEngine()
+                tell(
+                    "Synced ${summary.spaces} spaces, ${summary.pinnedTabs} pinned, " +
+                        "${summary.normalTabs} normal, ${summary.essentials} essentials; " +
+                        "published ${summary.regularTabsPushed} open tabs"
+                )
+            }.onFailure {
+                // A failed sync still records sync.last_error in SQLite.
+                runCatching { reloadFromEngine() }
+                tell(friendly(it))
+            }
+            _busy.value = false
+        }
+    }
+
+    // ----------------------------------------------------------- save to space
+
+    fun saveTabToSpace(
+        url: String,
+        title: String,
+        spaceId: String,
+        spaceName: String,
+        kind: SaveKind,
+    ) {
+        viewModelScope.launch {
+            _busy.value = true
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    engine.saveTabToSpace(url, title, spaceId, null, kind)
+                }
+            }.onSuccess { outcome: AddTabOutcome ->
+                runCatching { reloadFromEngine() }
+                val target = spaceName.ifBlank { "space" }
+                tell(
+                    when {
+                        outcome.fellBackToPinned ->
+                            "Saved as a pinned tab in \"$target\" — normal tabs are not " +
+                                "enabled on the synced desktop"
+                        outcome.kind == SaveKind.PINNED ->
+                            "Saved as a pinned tab in \"$target\""
+                        else ->
+                            "Saved as a normal tab in \"$target\""
+                    }
+                )
+            }.onFailure {
+                runCatching { reloadFromEngine() }
+                tell(friendly(it))
+            }
+            _busy.value = false
+        }
+    }
+
+    // ---------------------------------------------------- local open tabs
+
+    /**
+     * Records a page visited in the in-app browser as a local regular tab
+     * (`spaceId = ""`, unpinned, non-essential) so the next sync can publish
+     * it to the standard Firefox `tabs` collection.
+     */
+    fun recordPage(url: String, title: String?) {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val regular = engine.listTabs().filter {
+                        it.spaceId.isEmpty() && !it.isEssential && !it.isPinned
+                    }
+                    val existing = regular.firstOrNull { it.url == url }
+                    val now = System.currentTimeMillis() / 1000
+                    val tab = if (existing != null) {
+                        val nextTitle = title?.takeIf { it.isNotBlank() } ?: existing.title
+                        if (existing.title == nextTitle && existing.lastAccessed == now) {
+                            null
+                        } else {
+                            existing.copy(title = nextTitle, lastAccessed = now)
+                        }
+                    } else {
+                        TabItem(
+                            id = "local-${UUID.randomUUID()}",
+                            spaceId = "",
+                            url = url,
+                            title = title?.takeIf { it.isNotBlank() } ?: url,
+                            faviconUrl = "",
+                            isPinned = false,
+                            isEssential = false,
+                            position = (regular.maxOfOrNull { it.position } ?: -1) + 1,
+                            lastAccessed = now,
+                        )
+                    }
+                    if (tab != null) engine.upsertTab(tab)
+                }
+            }.onSuccess {
+                runCatching { reloadFromEngine() }
+            }
+        }
+    }
+
+    fun closeRegularTab(id: String) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) { engine.deleteTab(id) }
+            }.onSuccess {
+                reloadFromEngine()
+            }.onFailure { tell(friendly(it)) }
+        }
+    }
+
+    // -------------------------------------------------------------- ad-block
+
+    fun addAdblockFilters(listText: String) {
+        if (listText.isBlank()) {
+            tell("Paste an Adblock/uBlock filter list first")
+            return
+        }
+        viewModelScope.launch {
+            _busy.value = true
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    engine.addAdblockFilterList(listText)
+                    engine.adblockListCount()
+                }
+            }.onSuccess { count ->
+                _adblockCount.value = count
+                tell("Filter list added — $count list(s) active")
+            }.onFailure { tell(friendly(it)) }
+            _busy.value = false
+        }
+    }
+
+    fun clearAdblockFilters() {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    engine.clearAdblockFilters()
+                    engine.adblockListCount()
+                }
+            }.onSuccess { count ->
+                _adblockCount.value = count
+                tell("Ad-block filters cleared")
+            }.onFailure { tell(friendly(it)) }
+        }
+    }
+
+    /** Called synchronously from `WebViewClient.shouldInterceptRequest`. */
+    fun shouldBlockUrl(url: String, sourceUrl: String, resourceType: String): Boolean =
+        try {
+            engine.shouldBlockUrl(url, sourceUrl, resourceType)
+        } catch (_: Exception) {
+            false
+        }
+}

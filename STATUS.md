@@ -44,9 +44,21 @@
   ```
 - Not yet installed: `cargo-ndk` (needed for `./build-rust.sh` in Phase 4).
 
+- **Phase 4 — Kotlin / Jetpack Compose shell (complete):**
+  - `android-app/` Gradle project (AGP 8.7.3, Kotlin 2.1.0, Compose BOM 2024.12.01, Gradle wrapper 8.11.1, `compileSdk`/`targetSdk` 35, `minSdk` 26, applicationId `com.tara.browser`); `net.java.dev.jna:jna:5.15.0@aar` for the UniFFI 0.33 Kotlin bindings.
+  - `build-rust.sh` fixed to run both `cargo ndk` and `uniffi-bindgen` from inside `tara-core/`; produces `android-app/app/src/main/jniLibs/arm64-v8a/libtara_core.so` and `android-app/app/src/main/java/uniffi/tara_core/tara_core.kt` (both git-ignored).
+  - `TaraViewModel.kt`: thin coroutine wrapper around `TaraEngine` (all engine calls on `Dispatchers.IO`); state flows for spaces/tabs/sync status/adblock count/busy/message/login URL; friendly mapping of `TaraException` variants; local open-tab recording (`upsertTab` with `spaceId = ""`), save-to-space, sync, login/logout, adblock filter management.
+  - `MainActivity.kt` + `ui/`: `TaraTheme` (Material 3 light/dark), `TaraApp` with 4-tab navigation:
+    - **Browser**: address bar (search fallback DuckDuckGo), WebView with JavaScript/DOM storage, `shouldInterceptRequest` checks `TaraEngine.shouldBlockUrl` (main frame + guessed subresource type), page finished records local tab, back handling.
+    - **Spaces**: Essentials chips + Zen Spaces cards (accent color, theme swatches, pinned/normal counts); tapping opens the space's tabs.
+    - **Tabs**: space filter chips, Essentials row, pinned and normal tab lists, local "Open on this device" tabs with close.
+    - **Sync & Settings**: Mozilla Account card (sign in via in-app OAuth WebView that intercepts the `accounts.firefox.com/oauth/success/3c49430b43dfba77` redirect → `completeFxaLogin`, sync now, sign out, last-sync time/error), ad-block card (paste/clear filter lists, active count), sync explainer.
+  - Save-to-Space dialog (top-bar "Save" in Browser): chooses Space + Pinned/Normal, reports fallback-to-pinned in the snackbar.
+  - Verified: `./build-rust.sh` produced `libtara_core.so` (arm64-v8a, 12.3 MB); `cd android-app && ./gradlew --no-daemon assembleDebug` → **BUILD SUCCESSFUL**; `app-debug.apk` (23 MB) contains `lib/arm64-v8a/libtara_core.so`, JNA `libjnidispatch.so`, manifest `com.tara.browser` minSdk 26/targetSdk 35. No device/emulator was attached, so runtime on-device verification is still pending.
+
 ## Next
-- **Phase 4:** `android-app/` Compose shell (WebView + Spaces/Essentials sidebar, tab list, sign-in screen using `beginFxaLogin`/`completeFxaLogin`, sync button), install `cargo-ndk`, run `./build-rust.sh`, `./gradlew -p android-app assembleDebug`.
-- Deferred follow-ups: full two-way Sync of local deletions/tombstones for Zen tabs, bookmark sync, background periodic sync (WorkManager), FxA token refresh on 401 already retried inside `with_storage_client`.
+- **On-device smoke test:** install `android-app/app/build/outputs/apk/debug/app-debug.apk` on an arm64 Android device/emulator (`adb install`), verify launch, browsing with ad-block, Firefox sign-in redirect interception, and a real sync against a Zen Firefox Account.
+- **Phase 5 / follow-ups:** full two-way Sync of local deletions/tombstones for Zen tabs, bookmark sync, background periodic sync (WorkManager), FxA token refresh on 401 already retried inside `with_storage_client`, release signing/ProGuard verification, launcher icon/branding.
 
 ## Phase 3 notes (from reference repos)
 - `../Tara-Browser` (Kotlin `sync/` + Swift `Shared/Sync/`) is the reference for Zen Sync:
