@@ -1,0 +1,6 @@
+tara-core/target/
+android-app/build/
+android-app/.gradle/
+android-app/app/build/
+**/uniffi/**
+*.so

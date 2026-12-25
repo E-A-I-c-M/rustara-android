@@ -1,0 +1,35 @@
+[package]
+name = "tara-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Rust core for Tara Browser for Android: storage, ad-blocking, Mozilla FxA and Zen Browser sync."
+license = "MPL-2.0"
+
+[lib]
+name = "tara_core"
+crate-type = ["cdylib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[dependencies]
+# FFI: proc-macro records/objects + embedded bindgen CLI (`uniffi-bindgen` bin).
+uniffi = { version = "0.33", features = ["cli", "tokio"] }
+# Async runtime for UniFFI async functions (sync engine, HTTP).
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Local persistence; `bundled` compiles SQLite from source for Android.
+rusqlite = { version = "0.44", features = ["bundled"] }
+thiserror = "2"
+# HTTP client for Firefox Account + Firefox Sync; pure-Rust TLS (no OpenSSL on Android).
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+# Brave's ad-block engine (EasyList-compatible network filtering).
+# `single-thread` is deliberately NOT enabled: disabling it makes `adblock::Engine`
+# Send + Sync, which UniFFI objects (TaraEngine) require to be shared across threads.
+adblock = { version = "0.14", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
