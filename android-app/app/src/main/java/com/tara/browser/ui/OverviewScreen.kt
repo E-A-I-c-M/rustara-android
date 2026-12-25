@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -37,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
 import uniffi.tara_core.TabItem
 
 /**
@@ -92,16 +95,31 @@ fun OverviewScreen(
                 )
             } else {
                 val pagerState = rememberPagerState(pageCount = { localTabs.size })
+                // Carousel: the centre card keeps most of the width and the
+                // neighbouring tabs peek in from both sides (2–3 tabs visible
+                // at once, like the official Tara tab deck). Side cards sit
+                // slightly smaller and dimmer for depth.
+                val sidePad = if (localTabs.size > 1) 52.dp else 16.dp
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier.fillMaxSize(),
-                    pageSpacing = 8.dp,
+                    contentPadding = PaddingValues(horizontal = sidePad),
+                    pageSpacing = 0.dp,
                 ) { page ->
                     val tab = localTabs[page]
+                    val distance = abs(
+                        (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+                    ).coerceIn(0f, 1f)
                     PageCard(
                         tab = tab,
                         onOpen = { onOpenUrl(tab.url) },
                         onClose = { onCloseLocalTab(tab.id) },
+                        modifier = Modifier.graphicsLayer {
+                            val scale = 1f - 0.10f * distance
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = 1f - 0.50f * distance
+                        },
                     )
                 }
             }
@@ -154,10 +172,11 @@ private fun PageCard(
     tab: TabItem,
     onOpen: () -> Unit,
     onClose: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = zen
     val title = tab.title.ifBlank { displayHost(tab.url).ifBlank { tab.url } }
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+    Column(modifier = modifier.fillMaxSize().padding(horizontal = 10.dp)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
